@@ -2542,11 +2542,12 @@
       (function () {
         var box = $("flipclock"); if (!box) return;
         var REPO = "https://api.github.com/repos/xiuruichen/xiuruichen.github.io/commits?per_page=1";
-        function when() {                                                 // the latest commit; else the time the page itself was last published
-          try { var c = JSON.parse(sessionStorage.getItem("last-commit")); if (c && Date.now() - c.t < 600000) return Promise.resolve(new Date(c.d)); } catch (e) {}
-          return fetch(REPO, { headers: { Accept: "application/vnd.github+json" } }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
-            .then(function (l) { var d = l[0].commit.committer.date; try { sessionStorage.setItem("last-commit", JSON.stringify({ t: Date.now(), d: d })); } catch (e) {} return new Date(d); })
-            .catch(function () { var d = new Date(document.lastModified); return isNaN(d) ? null : d; });
+        function when() {                                                 // the latest commit; on failure the last one we saw; else the page's own modified time
+          function stored() { try { var c = JSON.parse(localStorage.getItem("last-commit")); return c && c.d ? c : null; } catch (e) { return null; } }
+          var c0 = stored(); if (c0 && Date.now() - c0.t < 60000) return Promise.resolve(new Date(c0.d));
+          return fetch(REPO + "&_=" + Date.now(), { cache: "no-store", headers: { Accept: "application/vnd.github+json" } }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+            .then(function (l) { var d = l[0].commit.committer.date; try { localStorage.setItem("last-commit", JSON.stringify({ t: Date.now(), d: d })); } catch (e) {} return new Date(d); })
+            .catch(function () { if (c0) return new Date(c0.d); var d = new Date(document.lastModified); return isNaN(d) ? null : d; });
         }
         function parts(d) {
           var o = {}; new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", hour12: true }).formatToParts(d).forEach(function (p) { o[p.type] = p.value; });
@@ -2597,6 +2598,7 @@
             for (var k = 0; k < steps; k++) seq.push(c.kind.charAt(Math.floor(Math.random() * c.kind.length)));
             seq.push(c.target);
             var j = 0;
+            setTimeout(function () { if (my === token && c.cur !== c.target) { c.set(c.target); c.ft.style.visibility = "hidden"; c.fb.style.visibility = "hidden"; } }, 4500);   // never leave a card mid-shuffle
             (function next() { if (my !== token) return; if (j >= seq.length) return; var v = seq[j++]; flip(c, v, function () { setTimeout(next, 30); }); })();
           });
         }
