@@ -436,6 +436,7 @@
     .exp-logo img { display: block; width: auto; image-rendering: auto; }
     .exp-stanford img { height: 2.6rem; }
     .exp-harvard img { height: 2.5rem; }
+    .exp-northwestern img { height: 2.5rem; }
     .exp-starbucks img { height: 2.4rem; }
     .exp-logo:has(img), .project:hover .exp-logo:has(img), .exp-logo:has(img):hover { transform: none; }   /* a scaled bitmap layer blurs, then snaps by a pixel when the transition ends */
     .project:hover .exp-logo, .exp-logo:hover { color: var(--c); transform: scale(1.06); transition-duration: 540ms, 620ms; }
@@ -1209,10 +1210,18 @@
         <span class="note">more to come...</span>
       </div>
       <div class="projects">
+        <article class="project has-logo" style="--c:#7b4fc4">
+          <span class="exp-logo exp-northwestern"><img src="img/northwestern.svg" alt="" width="26" height="40" decoding="async"></span>
+          <div class="exp-body">
+            <h3>Researcher</h3>
+            <p class="exp-sub">Northwestern University</p>
+            <p>looking at complex systems &amp; collective behavior</p>
+          </div>
+        </article>
         <article class="project has-logo" style="--c:#e0364f">
           <span class="exp-logo exp-harvard"><img src="img/hbs.svg" alt="" width="34" height="40" decoding="async"></span>
           <div class="exp-body">
-            <h3>Research Intern</h3>
+            <h3>Researcher</h3>
             <p class="exp-sub">Harvard Business School</p>
             <p>researching and engineering frameworks for tacit knowledge</p>
           </div>
