@@ -663,7 +663,83 @@ function makePools(scene) {
   sparkInst.instanceMatrix.needsUpdate = true;
   scene.add(sparkInst);
 
-  return { smokes, tracers, sparks, smokeInst, smokeOpacity, tracerInst, sparkInst };
+  // --- wreck debris: torn-off wing panels, tailplanes, canopies and cowlings
+  // tumbling under gravity. One instanced box, per-instance colour and scale.
+  const DEBRIS_N = 56, debris = [];
+  const debrisGeo = new THREE.BoxGeometry(1, 1, 1);
+  const debrisMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
+  const debrisInst = new THREE.InstancedMesh(debrisGeo, debrisMat, DEBRIS_N);
+  debrisInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  debrisInst.frustumCulled = false;
+  const dwhite = new THREE.Color(1, 1, 1);
+  for (let i = 0; i < DEBRIS_N; i++) {
+    debrisInst.setMatrixAt(i, Z);
+    debrisInst.setColorAt(i, dwhite);
+    debris.push({
+      idx: i, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, sx: 1, sy: 1, sz: 1,
+      quat: new THREE.Quaternion(), wx: 0, wy: 0, wz: 0, life: 0, maxLife: 1,
+    });
+  }
+  debrisInst.instanceMatrix.needsUpdate = true;
+  if (debrisInst.instanceColor) debrisInst.instanceColor.setUsage(THREE.DynamicDrawUsage);
+  scene.add(debrisInst);
+
+  return { smokes, tracers, sparks, debris, smokeInst, smokeOpacity, tracerInst, sparkInst, debrisInst, ground: null };
+}
+
+const _dcol = new THREE.Color();
+// Launch one torn airframe component. `spin` is the initial tumble rate (rad/s).
+function spawnDebris(pool, pos, vel, sx, sy, sz, color, spin = 3.5) {
+  let d = null;
+  for (const q of pool.debris) { if (q.life <= 0) { d = q; break; } }
+  if (!d) {
+    d = pool.debris[0];
+    for (const q of pool.debris) if (q.life < d.life) d = q;
+  }
+  d.life = d.maxLife = 13;
+  d.x = pos.x; d.y = pos.y; d.z = pos.z;
+  d.vx = vel.x; d.vy = vel.y; d.vz = vel.z;
+  d.sx = sx; d.sy = sy; d.sz = sz;
+  d.quat.setFromEuler(_ie.set(rnd(-0.5, 0.5), rnd(0, TAU), rnd(-0.6, 0.6)));
+  d.wx = rnd(-spin, spin); d.wy = rnd(-spin, spin); d.wz = rnd(-spin, spin);
+  pool.debrisInst.setColorAt(d.idx, _dcol.setHex(color));
+  if (pool.debrisInst.instanceColor) pool.debrisInst.instanceColor.needsUpdate = true;
+  _ip.set(d.x, d.y, d.z); _is.set(d.sx, d.sy, d.sz);
+  _im.compose(_ip, d.quat, _is);
+  pool.debrisInst.setMatrixAt(d.idx, _im);
+  pool.debrisInst.instanceMatrix.needsUpdate = true;
+}
+
+function updateDebris(pool, dt) {
+  let dirty = false;
+  for (const d of pool.debris) {
+    if (d.life <= 0) continue;
+    d.life -= dt;
+    d.vy -= 9.81 * dt;
+    const drag = Math.exp(-0.085 * dt);
+    d.vx *= drag; d.vy *= drag; d.vz *= drag;
+    d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+    const w = Math.hypot(d.wx, d.wy, d.wz);
+    if (w > 1e-4) {
+      _iq.setFromAxisAngle(_ip.set(d.wx / w, d.wy / w, d.wz / w), w * dt);
+      d.quat.premultiply(_iq).normalize();
+    }
+    const ground = d.y <= 1.2 || (pool.ground && pool.ground(d.x, d.y, d.z));
+    if (d.life <= 0 || ground) {
+      if (ground) {
+        for (let i = 0; i < 2; i++) emitSmoke(pool, d.x, Math.max(1, d.y) + 1, d.z, false);
+      }
+      d.life = 0;
+      pool.debrisInst.setMatrixAt(d.idx, zeroMatrix());
+      dirty = true;
+      continue;
+    }
+    _ip.set(d.x, d.y, d.z); _is.set(d.sx, d.sy, d.sz);
+    _im.compose(_ip, d.quat, _is);
+    pool.debrisInst.setMatrixAt(d.idx, _im);
+    dirty = true;
+  }
+  if (dirty) pool.debrisInst.instanceMatrix.needsUpdate = true;
 }
 
 function emitSmoke(pool, x, y, z, big) {
@@ -763,5 +839,5 @@ function updateSparks(pool, dt) {
 
 
 
-  return { SFX, MAT, box, buildWorld, makePools, emitSmoke, updateSmokes, burstSparks, updateSparks };
+  return { SFX, MAT, box, buildWorld, makePools, emitSmoke, updateSmokes, burstSparks, updateSparks, spawnDebris, updateDebris };
 }

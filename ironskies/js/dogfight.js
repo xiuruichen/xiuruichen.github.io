@@ -13,6 +13,7 @@ import { createModels } from './df-models.js';
 import { createWorldKit } from './df-world.js';
 import { createCockpit } from './df-cockpit.js';
 import { createAI } from './df-ai.js';
+import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -25,13 +26,15 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0);
 const Fl = createFlight(THREE);
 const { aimPlaneAlong, stepFlight, newBody, wrapPi } = Fl;
 const models = createModels(THREE);
-const { SFX, buildWorld, makePools, emitSmoke, updateSmokes, burstSparks, updateSparks } = createWorldKit(THREE);
+const { SFX, buildWorld, makePools, emitSmoke, updateSmokes, burstSparks, updateSparks, spawnDebris, updateDebris } = createWorldKit(THREE);
 const AI = createAI(THREE);
 
 const WORLD = { sea: 0, ceiling: 5200, convergence: 250 };
 const CAM = {
   back: 13.6, up: 3.7, fov: 60, stab: 1.0, stabRate: 11,
   cockpitFov: 74, cursorR: 0.20, mouseGain: 1.3, dead: 0.018,
+  // hold right mouse button for a slight focus zoom (not a recenter)
+  zoomFov: 0.80,
   // World pass uses a near plane of 1 m (the chase camera sits 13.6 m behind
   // the aircraft) which gives clean 24-bit depth out to 70 km. The cockpit is
   // drawn in a second pass after a depth clear, over 0.035..80 m, so both
@@ -47,6 +50,13 @@ const RIVALS = {
   spitfire: 'bf109g6', tempest: 'fw190a8', yak3: 'bf109g6', yak9t: 'fw190a8',
   a6m5: 'p51d', ki84: 'p47d',
 };
+
+const IS_TOUCH = (() => {
+  try {
+    return matchMedia('(pointer: coarse)').matches ||
+      (('ontouchstart' in window) && navigator.maxTouchPoints > 0 && !matchMedia('(pointer: fine)').matches);
+  } catch { return false; }
+})();
 
 /* ================================================================ renderer */
 const app = $('app');
@@ -67,7 +77,9 @@ app.appendChild(renderer.domElement);
 // miss the 60 Hz budget; it climbs back toward native when there is headroom.
 // No geometry, effects or draw distance are ever dropped.
 const RES = {
-  max: Math.min(window.devicePixelRatio || 1, 2),
+  // phones with 3x panels get 1.5x so the frame rate stays smooth; the adaptive
+  // scaler still climbs back to native on fast desktops.
+  max: Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.5 : 2),
   scale: 1, min: 0.5, auto: true,
   windowStart: 0, sum: 0, frames: 0, minMs: Infinity, bad: 0, good: 0, stepT: -1e9, changes: 0,
 };
@@ -156,6 +168,13 @@ scene.add(hemi);
 
 const world = buildWorld(scene);
 const pools = makePools(scene);
+pools.ground = (x, y, z) => {
+  if (y > 360) return false;
+  for (const c of world.colliders) {
+    if (Math.abs(x - c.x) < c.hx && Math.abs(z - c.z) < c.hz && y < c.top + 2) return true;
+  }
+  return false;
+};
 
 /* ================================================================== state */
 const game = {
@@ -168,6 +187,9 @@ const game = {
   win: false, why: '', opening: '', openingLabel: '',
   snapCam: true, lastStall: -9, lastTick: -9, lastTakenSfx: -9, lastWarn: -9, lastHotSfx: -9,
   botShots: 0, bag: [], traceHits: null, lastFrame: 0, frames: 0,
+  touch: IS_TOUCH, compAlert: '', compAlertT: -9,
+  // multiplayer squadron dogfight (room) session
+  mp: false, mpRespawnAt: 0,
 };
 const SQUAD = { allies: 3, enemies: 8 };
 const ALLY_NAMES = ['Blue Two', 'Blue Three', 'Blue Four'];
@@ -175,13 +197,15 @@ const ALLY_NAMES = ['Blue Two', 'Blue Three', 'Blue Four'];
 const keys = Object.create(null);
 const aim = { x: 0, y: 0 };
 const aimSm = { x: 0, y: 0 };
-const mouse = { fire: false };
+const mouse = { fire: false, zoom: false };
+let zoomSm = 1;
 
 // pointer travel radius in screen pixels: the circle edge is the aim ray at
 // tan(aimAngle) off the view axis, so the projected aim point lands exactly
 // under the circle at the pointer position in both chase and cockpit views
 const gateRadius = () => {
-  const fov = game.view === 'cockpit' && game.phase === 'fly' ? CAM.cockpitFov : CAM.fov;
+  const base = game.view === 'cockpit' && game.phase === 'fly' ? CAM.cockpitFov : CAM.fov;
+  const fov = base * zoomSm;
   const aimA = (player && player.tune && player.tune.fcs) ? player.tune.fcs.pursuit.aimAngle : 0.24;
   return Math.max(36, (innerHeight / 2) * Math.tan(aimA) / Math.tan(fov * Math.PI / 360));
 };
@@ -198,14 +222,14 @@ function makeGunState(T) {
   const barrels = [], rows = [];
   for (const g of T.guns) {
     const per = g.ammo / g.count;
-    const row = { g, barrels: [], ammo: g.ammo, max: g.ammo, label: gunLabel(g) };
+    const row = { g, barrels: [], ammo: g.ammo, max: g.ammo, label: gunLabel(g), jammed: false };
     for (let i = 0; i < g.count; i++) {
-      const b = { g, x: g.x[i] || 0, y: g.y || 0, ammo: per, max: per, cd: 0, row };
+      const b = { g, x: g.x[i] || 0, y: g.y || 0, ammo: per, max: per, cd: 0, row, jam: false };
       barrels.push(b); row.barrels.push(b);
     }
     rows.push(row);
   }
-  return { barrels, rows, heat: 0, overheated: false, heatWarned: false, ammo: T.ammo, total: T.ammo, rounds: 0 };
+  return { barrels, rows, heat: 0, overheated: false, heatWarned: false, ammo: T.ammo, total: T.ammo, rounds: 0, jammed: false };
 }
 function gunLabel(g) {
   if (g.id === 'm2_50') return '.50 CAL';
@@ -216,22 +240,186 @@ function gunLabel(g) {
 function syncGunRows(rt) {
   for (const row of rt.rows) {
     let a = 0;
-    for (const b of row.barrels) a += b.ammo;
+    for (const b of row.barrels) if (!b.jam) a += b.ammo;
     row.ammo = Math.max(0, Math.floor(a + 1e-6));
   }
-  rt.ammo = rt.rows.reduce((s, r) => s + r.ammo, 0);
+  rt.ammo = rt.jammed ? 0 : rt.rows.reduce((s, r) => s + r.ammo, 0);
 }
 
 function makeEntity(spec, isBot, team, label) {
   const T = tuneFor(spec);
-  return Object.assign(newBody(), {
+  const e = Object.assign(newBody(), {
     isBot, team: team || (isBot ? 'enemy' : 'ally'), label: label || spec.pilot,
-    spec, tune: T, mesh: null, cockpit: null, slot: 0,
+    spec, tune: T, tuneEff: null, mesh: null, cockpit: null, slot: 0,
     dead: false, gone: false, splashed: false, dyingT: 0,
     hull: T.hull, hullMax: T.hull, hullFrac: 1,
     propSpin: Math.random() * 6, smokeT: 0, eye: [0, 0.7, 0.05],
     rt: makeGunState(T), pilot: null, fire: false,
+    comp: null, compState: null, wingLost: 0, wreck: null, deathCause: '', aimErrMul: 1,
+    net: false, peerId: '', marker: null, inactive: false, netCreditDone: false,
   });
+  makeComponents(e);
+  return e;
+}
+
+/* ------------------------------------------------------- component damage */
+// Each airframe carries its own set of subsystems. Rounds that strike the
+// aircraft are assigned to the engine, oil/coolant systems, fuel tanks,
+// wings, tail, pilot or guns by hit location; damage there degrades the
+// effective flight model / armament instead of only subtracting a hull bar.
+const COMP_ORDER = ['engine', 'oil', 'coolant', 'fuel', 'wingL', 'wingR', 'tail', 'pilot', 'guns'];
+const COMP_NAMES = {
+  engine: 'ENGINE', oil: 'OIL', coolant: 'COOLANT', fuel: 'FUEL',
+  wingL: 'WING L', wingR: 'WING R', tail: 'TAIL', pilot: 'PILOT', guns: 'GUNS',
+};
+function makeComponents(e) {
+  const h = e.tune.hull;
+  const maxes = {
+    engine: 0.50, oil: 0.30, coolant: 0.30, fuel: 0.40,
+    wingL: 0.58, wingR: 0.58, tail: 0.45, pilot: 0.34, guns: 0.38,
+  };
+  const c = {}, st = {};
+  for (const id of COMP_ORDER) {
+    const mx = Math.max(1, h * maxes[id]);
+    c[id] = { hp: mx, max: mx };
+    st[id] = 'ok';
+  }
+  e.comp = c;
+  e.compState = st;
+  e.tuneEff = null;
+  e.fire = false; e.wingLost = 0; e.aimErrMul = 1; e.wreck = null;
+}
+function compFrac(e, id) {
+  const c = e.comp && e.comp[id];
+  return c ? clamp(c.hp / c.max, 0, 1) : 1;
+}
+function stateOfFrac(f) {
+  return f <= 0.001 ? 'crit' : f < 0.32 ? 'heavy' : f < 0.62 ? 'light' : 'ok';
+}
+const _qInv = new THREE.Quaternion(), _hitLoc = new THREE.Vector3();
+// Classify a round's impact point (world) in the target's own frame.
+function pickComponent(target, pos) {
+  _hitLoc.copy(pos).sub(target.pos).applyQuaternion(_qInv.copy(target.quat).invert());
+  const halfSpan = Math.max(3, target.tune.span * 0.5);
+  const halfLen = Math.max(4, target.tune.spec.length * 0.5);
+  let nx = _hitLoc.x / halfSpan, nz = _hitLoc.z / halfLen;
+  if (Math.hypot(nx, nz) < 0.09) {
+    // centre / API test hit: scatter across the airframe like a burst
+    const r = Math.random();
+    if (r < 0.20) { nx = -0.65; nz = 0.05; }
+    else if (r < 0.40) { nx = 0.65; nz = 0.05; }
+    else if (r < 0.56) { nx = 0; nz = -0.55; }
+    else if (r < 0.69) { nx = 0.15; nz = 0.5; }
+    else if (r < 0.79) { nx = 0; nz = 0.14; }
+    else if (r < 0.87) { nx = -0.05; nz = -0.12; }
+    else if (r < 0.91) { nx = 0.05; nz = -0.3; }
+    else if (r < 0.95) { nx = 0.1; nz = -0.24; }
+    else { nx = 0.9; nz = -0.15; }
+  }
+  if (Math.abs(nx) > 0.34 && nz < 0.42) {
+    if (nz > 0.34 && Math.abs(nx) < 0.62) return 'tail';
+    return nx < 0 ? 'wingL' : 'wingR';
+  }
+  if (nz > 0.38) return 'tail';
+  if (nz < -0.26) {
+    if (Math.abs(nx) > 0.42) return 'guns';
+    const r = Math.random();
+    return r < 0.68 ? 'engine' : r < 0.86 ? 'oil' : 'coolant';
+  }
+  if (nz > -0.18 && nz < 0.13 && Math.abs(nx) < 0.22) {
+    const r = Math.random();
+    if (r < 0.55) return 'pilot';
+    if (r < 0.75) return 'guns';
+    if (r < 0.9) return 'coolant';
+    return 'fuel';
+  }
+  if (nz >= 0.13) {
+    const r = Math.random();
+    return r < 0.62 ? 'fuel' : r < 0.82 ? 'tail' : 'pilot';
+  }
+  const r = Math.random();
+  return r < 0.45 ? 'oil' : r < 0.7 ? 'coolant' : r < 0.85 ? 'engine' : 'guns';
+}
+
+// Recompute the damaged aircraft's effective tune (cached until the next hit).
+function effTune(e) {
+  if (e.tuneEff) return e.tuneEff;
+  const T = e.tune;
+  const fE = compFrac(e, 'engine'), fO = compFrac(e, 'oil'), fC = compFrac(e, 'coolant'), fF = compFrac(e, 'fuel');
+  const fL = compFrac(e, 'wingL'), fR = compFrac(e, 'wingR'), fT = compFrac(e, 'tail'), fP = compFrac(e, 'pilot');
+  const lube = 0.42 + 0.58 * fO;            // oil starvation
+  const cool = 0.52 + 0.48 * fC;            // coolant loss / overheating
+  const fuel = 0.55 + 0.45 * fF;            // fuel starvation / leaks
+  const eng = (0.10 + 0.90 * fE) * lube * cool * fuel;
+  const blades = fE <= 0.001 ? 0.55 : 1;    // dead engine: windmilling prop drag
+  const wingsSum = fL + fR;
+  const rollMul = (0.40 + 0.30 * wingsSum) * blades;
+  const pitchMul = (0.42 + 0.29 * wingsSum) * (0.42 + 0.58 * fT);
+  const yawMul = (0.52 + 0.24 * wingsSum) * (0.34 + 0.66 * fT);
+  const dragMul = 1 + 0.85 * ((1 - fL) + (1 - fR)) + 0.35 * (1 - fT) + 0.45 * (1 - fE) + 0.30 * (1 - fC);
+  const gMul = (0.60 + 0.40 * Math.min(fL, fR)) * (0.72 + 0.28 * fP);
+  const E = Object.assign({}, T, {
+    power: T.power * eng,
+    staticThrust: T.staticThrust * Math.sqrt(eng),
+    CD0: T.CD0 * dragMul,
+    fcs: Object.assign({}, T.fcs, {
+      gLimit: T.fcs.gLimit * gMul,
+      gNeg: T.fcs.gNeg * (0.7 + 0.3 * Math.min(fL, fR)),
+      clProtect: T.fcs.clProtect * (0.74 + 0.26 * Math.min(fL, fR)),
+      roll: Object.assign({}, T.fcs.roll, { rateMax: T.fcs.roll.rateMax * rollMul }),
+      pitch: Object.assign({}, T.fcs.pitch, { rateMax: T.fcs.pitch.rateMax * pitchMul }),
+      yaw: Object.assign({}, T.fcs.yaw, { rateMax: T.fcs.yaw.rateMax * yawMul }),
+      pursuit: Object.assign({}, T.fcs.pursuit, {
+        nFloor: T.fcs.pursuit.nFloor * (0.45 + 0.55 * Math.min(fL, fR)),
+        gammaRateMax: T.fcs.pitch.gammaRateMax * pitchMul,
+        gammaRateDown: T.fcs.pitch.gammaRateDown * pitchMul,
+      }),
+    }),
+  });
+  e.tuneEff = E;
+  return E;
+}
+
+// Apply the state transition after a component is hit: invalidates the
+// effective tune, jams damaged guns, lights engine fires, raises HUD alerts.
+function applyComponentState(e, init) {
+  if (!e.comp || !e.compState) return;
+  const prev = e.compState;
+  let alert = '';
+  for (const id of COMP_ORDER) {
+    const st = stateOfFrac(compFrac(e, id));
+    if (!init && st !== prev[id] && (st === 'heavy' || st === 'crit') && e === player) {
+      alert = COMP_NAMES[id] + (st === 'crit' ? ' LOST' : ' HIT');
+    }
+    prev[id] = st;
+  }
+  e.tuneEff = null;
+  const gFrac = compFrac(e, 'guns');
+  if (e.rt) {
+    e.rt.jammed = gFrac <= 0.001;
+    const n = e.rt.barrels.length;
+    const half = gFrac < 0.5 && n > 1;
+    for (let i = 0; i < n; i++) e.rt.barrels[i].jam = e.rt.jammed || (half && (i % 2 === 1));
+    for (const row of e.rt.rows) {
+      row.jammed = e.rt.jammed || (row.barrels.length > 0 && row.barrels.every((b) => b.jam));
+    }
+    syncGunRows(e.rt);
+  }
+  e.aimErrMul = 1 + 1.1 * (1 - compFrac(e, 'pilot'));
+  if (compFrac(e, 'engine') <= 0.001) e.fire = true;
+  if (alert && !init) { game.compAlert = alert; game.compAlertT = game.time; }
+}
+
+// Asymmetric wing damage: the heavier-damaged wing drops, nudging the
+// airframe into a roll toward the damaged side (applied outside stepFlight).
+function applyDamageEffects(e, dt) {
+  if (!e.comp) return;
+  const bias = compFrac(e, 'wingR') - compFrac(e, 'wingL');
+  if (Math.abs(bias) > 0.03) {
+    e.quat.multiply(_qRoll.setFromAxisAngle(ROLL_AXIS, bias * 0.62 * dt));
+    e.quat.multiply(_qStall.setFromAxisAngle(Y_AXIS, -bias * 0.14 * dt));
+    e.quat.normalize();
+  }
 }
 
 const player = makeEntity(PLANES[game.selected], false, 'ally', 'You');
@@ -246,6 +434,14 @@ for (let i = 0; i < SQUAD.allies; i++) {
 }
 let enemies = [enemyPool[0]], allies = [], bot = enemyPool[0];
 function setActiveSquad() {
+  if (game.mp) {
+    // room skirmish: every connected pilot is a hostile, no bots on the board
+    enemies = netList; allies = []; bot = netList[0] || enemyPool[0];
+    for (const e of enemyPool) e.active = false;
+    for (const e of allyPool) e.active = false;
+    game.hudTarget = null; game.focus = null;
+    return;
+  }
   enemies = game.mode === 'squad' ? enemyPool.slice(0, SQUAD.enemies) : enemyPool.slice(0, 1);
   allies = game.mode === 'squad' ? allyPool.slice(0, SQUAD.allies) : [];
   bot = enemies[0];
@@ -290,7 +486,71 @@ function setCockpit(spec, T) {
 }
 
 /* ================================================================== input */
+/* --------------------------------------------------------- gyro / touch */
+const gy = {
+  on: false, have: false, beta: 0, gamma: 0, bx: 0, by: 0, baseSet: false,
+  sens: 2.45, dead: 0.05, touchId: null, lx: 0, ly: 0, listening: false, err: '', forceAngle: null,
+};
+let touchFire = 0;
+function gyroAngle() {
+  let a = 0;
+  try {
+    if (screen.orientation && typeof screen.orientation.angle === 'number') a = screen.orientation.angle;
+    else if (typeof window.orientation === 'number') a = window.orientation;
+  } catch {}
+  return a * Math.PI / 180;
+}
+function gyroSteer(beta, gamma, angleDeg) {
+  const th = (angleDeg != null ? angleDeg : gy.forceAngle != null ? gy.forceAngle : null) == null
+    ? gyroAngle() : (angleDeg != null ? angleDeg : gy.forceAngle) * Math.PI / 180;
+  const br = beta * Math.PI / 180, gr = gamma * Math.PI / 180;
+  const cb = Math.cos(br), sb = Math.sin(br), sg = Math.sin(gr);
+  // world-up expressed in the handset's own axes (Z-X'-Y'' order)
+  const ux = -cb * sg, uy = sb;
+  const c = Math.cos(th), s = Math.sin(th);
+  const upR = ux * c - uy * s;
+  const upU = ux * s + uy * c;
+  if (!gy.baseSet) { gy.bx = upR; gy.by = upU; gy.baseSet = true; }
+  const dz = (v) => {
+    const a = Math.abs(v);
+    return a <= gy.dead ? 0 : Math.sign(v) * Math.min(1, (a - gy.dead) / (1 - gy.dead));
+  };
+  return { x: dz(-(upR - gy.bx) * gy.sens), y: dz((upU - gy.by) * gy.sens) };
+}
+function onOrient(e) {
+  if (e.beta == null || e.gamma == null) return;
+  gy.beta = e.beta; gy.gamma = e.gamma; gy.have = true;
+}
+function updTouchUI() {
+  if (!game.touch) return;
+  const on = gy.on && gy.have;
+  document.body.classList.toggle('gyro-on', on);
+  if (el['tb-gyro']) setText(el['tb-gyro'], on ? 'GYRO \u2713' : (gy.err || 'GYRO'));
+  if (el['t-hint']) setText(el['t-hint'], on ? 'TILT PHONE TO STEER \u00b7 HOLD SCREEN TO FIRE' : 'DRAG TO STEER & FIRE \u00b7 TAP GYRO TO TILT-STEER');
+  if (el['tb-gyro']) setCls(el['tb-gyro'], 'on', on);
+}
+async function enableGyro() {
+  if (!('DeviceOrientationEvent' in window)) { gy.on = false; gy.err = 'NO GYRO'; updTouchUI(); return false; }
+  try {
+    const D = window.DeviceOrientationEvent;
+    if (D && typeof D.requestPermission === 'function') {
+      const r = await D.requestPermission();
+      if (r !== 'granted') { gy.on = false; gy.err = 'GYRO OFF'; updTouchUI(); return false; }
+    }
+  } catch { gy.on = false; gy.err = 'GYRO OFF'; updTouchUI(); return false; }
+  if (!gy.listening) { addEventListener('deviceorientation', onOrient); gy.listening = true; }
+  gy.on = true; gy.have = false; gy.baseSet = false; gy.err = '';
+  updTouchUI();
+  return true;
+}
+function gyroTap() {
+  if (gy.on) { gy.baseSet = false; gy.have = false; gy.err = ''; updTouchUI(); return; }
+  enableGyro();
+}
+function recalibrateGyro() { gy.baseSet = false; }
+
 function requestLock() {
+  if (game.touch) return;
   const el = renderer.domElement;
   if (document.pointerLockElement === el) return;
   try {
@@ -305,8 +565,12 @@ document.addEventListener('pointerlockerror', () => {
 function pauseGame() {
   if (game.phase !== 'fly' || game.paused) return;
   game.paused = true;
-  mouse.fire = false;
+  mouse.fire = false; mouse.zoom = false; touchFire = 0;
   for (const k in keys) keys[k] = false;
+  const p2 = $('paused').querySelector('.p2');
+  if (p2) p2.innerHTML = game.touch
+    ? '<b>II</b> RESUMES &middot; <b>GYRO</b> RE-CENTRES'
+    : '<b>CLICK</b> OR <b>P</b> TO RESUME &middot; <b>RIGHT MOUSE</b> ZOOMS';
   $('paused').classList.remove('hidden');
   document.body.classList.remove('locked');
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch {} }
@@ -317,6 +581,7 @@ function resumeGame() {
   $('paused').classList.add('hidden');
   last = performance.now();
   SFX.ensure();
+  gy.baseSet = false;
   requestLock();
 }
 function toggleView() {
@@ -340,11 +605,10 @@ addEventListener('keydown', (e) => {
     if (game.paused) resumeGame(); else pauseGame();
   }
   if (e.code === 'KeyC' && game.phase === 'fly' && !game.paused) toggleView();
-  if (e.code === 'KeyR' && game.phase === 'fly' && !game.paused) recenterAim();
   if (e.code === 'Enter') {
     e.preventDefault();
-    if (game.phase === 'brief') startGame();
-    else if (game.phase === 'over' && game.endShown) startGame();
+    if (game.phase === 'brief') { if (document.activeElement !== el.room) startGame(); }
+    else if (game.phase === 'over' && game.endShown) { if (game.mp) mpRespawnPlayer(); else startGame(); }
     else if (game.paused) resumeGame();
   }
   if (e.code === 'KeyB' && game.phase === 'over' && game.endShown) enterBrief();
@@ -352,6 +616,7 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { keys[e.code] = false; });
 
 renderer.domElement.addEventListener('mousedown', (e) => {
+  if (game.touch) return;
   if (game.phase === 'fly' && game.paused) { resumeGame(); return; }
   if (game.phase !== 'fly' || game.paused) return;
   const locked = document.pointerLockElement === renderer.domElement || game.lockFallback;
@@ -359,9 +624,12 @@ renderer.domElement.addEventListener('mousedown', (e) => {
   if (document.pointerLockElement !== renderer.domElement) requestLock();
   e.preventDefault();
   if (e.button === 0) mouse.fire = true;
-  else if (e.button === 2) recenterAim();
+  else if (e.button === 2) mouse.zoom = true;
 });
-addEventListener('mouseup', (e) => { if (e.button === 0) mouse.fire = false; });
+addEventListener('mouseup', (e) => {
+  if (e.button === 0) mouse.fire = false;
+  else if (e.button === 2) mouse.zoom = false;
+});
 renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
 renderer.domElement.addEventListener('wheel', (e) => {
   if (game.phase !== 'fly' || game.paused) return;
@@ -370,10 +638,55 @@ renderer.domElement.addEventListener('wheel', (e) => {
   player.thr = clamp(player.thr - Math.sign(e.deltaY) * 0.06, 0.25, 1);
 }, { passive: false });
 
+// --- touch: hold anywhere on the view to shoot. With gyro on the phone's
+// tilt steers; without gyro a finger drag moves the aim circle (and holding
+// still keeps the guns firing).
+{
+  const cv = renderer.domElement;
+  cv.addEventListener('touchstart', (e) => {
+    if (game.phase !== 'fly' || game.paused || !game.touch) return;
+    e.preventDefault();
+    SFX.ensure();
+    touchFire = Math.min(e.touches.length, 3);
+    if (!(gy.on && gy.have)) {
+      for (const t of e.changedTouches) {
+        if (gy.touchId == null) { gy.touchId = t.identifier; gy.lx = t.clientX; gy.ly = t.clientY; }
+      }
+    }
+  }, { passive: false });
+  cv.addEventListener('touchmove', (e) => {
+    if (game.phase !== 'fly' || game.paused || !game.touch) return;
+    e.preventDefault();
+    if (gy.on && gy.have) return;
+    for (const t of e.changedTouches) {
+      if (t.identifier !== gy.touchId) continue;
+      const dx = t.clientX - gy.lx, dy = t.clientY - gy.ly;
+      gy.lx = t.clientX; gy.ly = t.clientY;
+      const R = gateRadius();
+      let px = aim.x * R + dx * 1.9, py = -aim.y * R + dy * 1.9;
+      const d = Math.hypot(px, py);
+      if (d > R) { px *= R / d; py *= R / d; }
+      aim.x = px / R; aim.y = -py / R;
+    }
+  }, { passive: false });
+  const endTouch = (e) => {
+    if (!game.touch) return;
+    touchFire = e.touches ? Math.max(0, e.touches.length) : 0;
+    if (e.touches && gy.touchId != null) {
+      let still = false;
+      for (const t of e.touches) if (t.identifier === gy.touchId) still = true;
+      if (!still) gy.touchId = null;
+    }
+  };
+  cv.addEventListener('touchend', endTouch, { passive: false });
+  cv.addEventListener('touchcancel', endTouch, { passive: false });
+}
+
 // Enlisted-style pointer aim: mouse travel moves the white pointer over the
 // view; its offset from the centre is the stick deflection, so it stays where
 // it is put (the aircraft keeps turning while the pointer is held off centre).
 document.addEventListener('mousemove', (e) => {
+  if (game.touch) return;
   const locked = document.pointerLockElement === renderer.domElement || game.lockFallback;
   if (!locked) return;
   if (game.phase !== 'fly' || game.paused) return;
@@ -395,6 +708,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 addEventListener('blur', () => {
   for (const k in keys) keys[k] = false;
+  mouse.zoom = false; mouse.fire = false;
   if (game.phase === 'fly' && !game.paused) pauseGame();
 });
 document.addEventListener('visibilitychange', () => {
@@ -405,6 +719,41 @@ document.addEventListener('visibilitychange', () => {
 $('startbtn').addEventListener('click', () => startGame());
 $('againbtn').addEventListener('click', () => { if (game.phase === 'over') startGame(); });
 $('changebtn').addEventListener('click', () => { if (game.phase === 'over') enterBrief(); });
+
+// touch control bar: hold-to-zoom, throttle nudges, view, pause, gyro reset
+function wireTouchUI() {
+  document.body.classList.toggle('touch', game.touch);
+  if (!game.touch) return;
+  const hold = (id, down, up, repeat) => {
+    const n = $(id); if (!n) return;
+    let timer = 0;
+    const stop = (e) => {
+      if (e) { e.preventDefault(); e.stopPropagation(); }
+      if (timer) { clearInterval(timer); timer = 0; }
+      if (up) up();
+    };
+    n.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      try { n.setPointerCapture(e.pointerId); } catch {}
+      down();
+      if (repeat) timer = setInterval(down, 110);
+    });
+    n.addEventListener('pointerup', stop);
+    n.addEventListener('pointercancel', stop);
+    n.addEventListener('lostpointercapture', () => stop());
+    n.addEventListener('contextmenu', (e) => e.preventDefault());
+  };
+  const tap = (id, fn) => {
+    const n = $(id); if (!n) return;
+    n.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); if (n.blur) n.blur(); });
+  };
+  hold('tb-zoom', () => { mouse.zoom = true; }, () => { mouse.zoom = false; });
+  hold('tb-thr-up', () => { player.thr = clamp(player.thr + 0.1, 0.25, 1); });
+  hold('tb-thr-dn', () => { player.thr = clamp(player.thr - 0.1, 0.25, 1); });
+  tap('tb-view', () => toggleView());
+  tap('tb-pause', () => { if (game.paused) resumeGame(); else pauseGame(); });
+  tap('tb-gyro', () => gyroTap());
+}
 
 /* ================================================================== guns */
 const _gFwd = new THREE.Vector3(), _gRight = new THREE.Vector3(), _gUp = new THREE.Vector3();
@@ -442,6 +791,9 @@ function clearPools() {
   for (const s of pools.sparks) { s.life = 0; s.on = false; }
   for (let i = 0; i < pools.sparks.length; i++) pools.sparkInst.setMatrixAt(i, _zeroM);
   pools.sparkInst.instanceMatrix.needsUpdate = true;
+  for (const d of pools.debris) d.life = 0;
+  for (let i = 0; i < pools.debris.length; i++) pools.debrisInst.setMatrixAt(i, _zeroM);
+  pools.debrisInst.instanceMatrix.needsUpdate = true;
 }
 
 function spawnRound(e, b, fwd, right, up, nose) {
@@ -483,17 +835,17 @@ function spawnRound(e, b, fwd, right, up, nose) {
 
 // Runs every fixed frame for one aircraft: barrel rates of fire, ammunition,
 // heat, tracer creation. Returns which sound classes fired this frame.
-const _gunOut = { firing: false, mg: false, cannon: false, heavy: false, shots: 0, maxKick: 0, maxCal: 0 };
+const _gunOut = { firing: false, mg: false, cannon: false, heavy: false, shots: 0, maxKick: 0, maxCal: 0, topGunId: '', topKind: 'mg' };
 function updateGuns(e, wantFire, dt) {
   const rt = e.rt, T = e.tune;
   const out = _gunOut;
-  out.firing = false; out.mg = false; out.cannon = false; out.heavy = false; out.shots = 0; out.maxKick = 0; out.maxCal = 0; out.cooledNow = false; out.overheatedNow = false;
+  out.firing = false; out.mg = false; out.cannon = false; out.heavy = false; out.shots = 0; out.maxKick = 0; out.maxCal = 0; out.topGunId = ''; out.topKind = 'mg'; out.cooledNow = false; out.overheatedNow = false;
   // barrel cooling / cook-off recovery
   rt.heat = Math.max(0, rt.heat - T.cool * dt);
   if (rt.overheated && rt.heat <= 0.5) { rt.overheated = false; out.cooledNow = true; }
   if (rt.heat < T.heatWarn - 0.12) rt.heatWarned = false;
 
-  const canFire = wantFire && !rt.overheated && !e.dead && rt.ammo > 0;
+  const canFire = wantFire && !rt.overheated && !rt.jammed && !e.dead && rt.ammo > 0;
   if (!canFire) {
     for (const b of rt.barrels) if (b.cd > 0) b.cd = Math.max(0, b.cd - dt);
     return out;
@@ -503,6 +855,7 @@ function updateGuns(e, wantFire, dt) {
   _gUp.set(0, 1, 0).applyQuaternion(e.quat);
   const nose = T.spec.length * 0.42;
   for (const b of rt.barrels) {
+    if (b.jam) continue;
     b.cd -= dt;
     let guard = 0;
     while (b.cd <= 0 && b.ammo > 0.001 && !rt.overheated && guard++ < 3) {
@@ -513,7 +866,7 @@ function updateGuns(e, wantFire, dt) {
       out.firing = true;
       out[b.g.sound] = true;
       out.maxKick = Math.max(out.maxKick, b.g.kick);
-      out.maxCal = Math.max(out.maxCal, b.g.cal);
+      if (b.g.cal >= out.maxCal) { out.maxCal = b.g.cal; out.topGunId = b.g.id; out.topKind = b.g.kind; }
       rt.heat += b.g.heat;
       spawnRound(e, b, _gFwd, _gRight, _gUp, nose);
       if (rt.heat >= 1) {
@@ -551,12 +904,12 @@ function updateTracers(dt, live) {
     t.vel.y -= 4.2 * dt;
     t.cur.addScaledVector(t.vel, dt);
     if (t.cur.y < 1.2) { killTracer(t); continue; }
-    if (live) {
+    if (live && !(t.src && t.src.net)) {
       const src = t.src;
       const opp = src && src.team === 'enemy' ? [player, ...allies] : enemies;
       let hit = null, hitT = 2, hx = 0, hy = 0, hz = 0;
       for (const tgt of opp) {
-        if (tgt.dead || tgt.gone) continue;
+        if (tgt.dead || tgt.gone || tgt.inactive) continue;
         const hr = t.gun.kind === 'heavy' ? tgt.tune.hitRadius * 0.92 : tgt.tune.hitRadius;
         const tt = segHitParam(tgt.pos, t.prev, t.cur, hr);
         if (tt >= 0 && tt < hitT) { hit = tgt; hitT = tt; hx = _tcl.x; hy = _tcl.y; hz = _tcl.z; }
@@ -565,7 +918,10 @@ function updateTracers(dt, live) {
         _hitPos.set(hx, hy, hz);
         const gun = t.gun;
         killTracer(t);
-        hitPlane(hit, _hitPos, gun, src);
+        // remote peers are authoritative over their own airframe: the hit is
+        // resolved on the target after this shooter's round connects
+        if (hit.net) hitNetRemote(hit, _hitPos, gun);
+        else hitPlane(hit, _hitPos, gun, src);
         continue;
       }
     }
@@ -585,38 +941,108 @@ function explodeAt(pos, big) {
 }
 
 function enemiesAllDown() {
+  if (game.mp) return false;   // room skirmish is endless: pilots respawn
   for (const e of enemies) if (!e.dead) return false;
   return true;
 }
 
+/* --------------------------------------------------- torn-off parts / wrecks */
+const NATION_PARTS = {
+  us: [0x98a2a8, 0x394b5c, 0x586267, 0x2b2f31],
+  de: [0x59654f, 0x3f4a3d, 0x8c9084, 0x2b2f2b],
+  uk: [0x56614f, 0x3f4a3b, 0x7a6c4f, 0x2e332d],
+  su: [0x4f5d4b, 0x6b7a66, 0x8f3a32, 0x30362f],
+  jp: [0x5c6a54, 0x3f4b3d, 0x9a8c72, 0x2f3530],
+};
+const _wp = new THREE.Vector3(), _wv = new THREE.Vector3(), _wd = new THREE.Vector3();
+function partColor(spec) {
+  const a = NATION_PARTS[spec.nation] || NATION_PARTS.us;
+  return a[Math.floor(Math.random() * a.length)];
+}
+// Break the defining airframe pieces free at the moment of the kill; they
+// get the wreck's inherited velocity plus their own outward kick and tumble
+// down to the sea on their own.
+function shedParts(e, cause) {
+  const span = e.tune.span, len = e.tune.spec.length;
+  const side = e.wingLost || (Math.random() < 0.5 ? -1 : 1);
+  const part = (lx, ly, lz, sx, sy, sz, col, kick, up, spin) => {
+    _wp.set(lx, ly, lz).applyQuaternion(e.quat).add(e.pos);
+    _wd.set(kick + rnd(-3, 3), up + rnd(-1, 2), rnd(-4, 4)).applyQuaternion(e.quat);
+    _wv.copy(e.vel).multiplyScalar(0.94).add(_wd);
+    spawnDebris(pools, _wp, _wv, sx, sy, sz, col, spin);
+  };
+  if (cause === 'wing') {
+    // the whole torn-off wing panel plus the opposite tip and the tailplane
+    part(side * span * 0.26, 0.04, len * 0.03, span * 0.52, 0.14, len * 0.27, partColor(e.spec), side * 17, 5, 4.6);
+    part(-side * span * 0.36, 0.03, len * 0.02, span * 0.28, 0.12, len * 0.22, partColor(e.spec), -side * 9, 7, 5.4);
+    part(0, 0.10, len * 0.34, span * 0.17, 0.09, len * 0.12, partColor(e.spec), 2, 9, 5.2);
+  } else {
+    part(side * span * 0.34, 0.04, len * 0.03, span * 0.31, 0.13, len * 0.24, partColor(e.spec), side * 14, 5, 4.6);
+    part(-side * span * 0.19, 0.05, len * 0.20, span * 0.15, 0.08, len * 0.10, partColor(e.spec), -side * 6, 8, 5.4);
+  }
+  // canopy shard, cowling/propeller hub, and often a tail surface
+  part(0, 0.55, -len * 0.04, 0.88, 0.55, 1.35, 0x8fa9b5, rnd(-5, 5), 9, 6);
+  part(0, 0.02, -len * 0.43, 0.78, 0.78, 0.58, 0x3a3f41, rnd(-7, 7), 5, 5);
+  if (cause === 'pilot' || Math.random() < 0.55) {
+    part(rnd(-1, 1) * span * 0.42, 0.05, len * 0.36, span * 0.16, 0.07, len * 0.11, partColor(e.spec), rnd(-11, 11), 8, 6);
+  }
+}
+function shedImpactDebris(e, how) {
+  const span = e.tune.span;
+  for (let i = 0; i < 5; i++) {
+    _wp.set(e.pos.x + rnd(-2.5, 2.5), how === 'sea' ? 1.6 + rnd(0, 1.5) : Math.max(2, e.pos.y + rnd(-1, 1)), e.pos.z + rnd(-2.5, 2.5));
+    _wv.set(rnd(-15, 15) + e.vel.x * 0.12, rnd(9, 24), rnd(-15, 15) + e.vel.z * 0.12);
+    spawnDebris(pools, _wp, _wv, rnd(0.6, Math.max(1.2, span * 0.22)), rnd(0.08, 0.3), rnd(0.6, 1.9), partColor(e.spec), rnd(4, 9));
+  }
+}
+
 // A fighter has been shot down. Credits the kill, posts to the feed and ends
-// the sortie when the player goes down or the last hostile is destroyed.
-function killPlane(target, src, gun, heavy) {
+// the sortie when the player goes down or the last hostile is destroyed. The
+// airframe itself becomes a burning wreck (wreckStep) that falls and crashes.
+function killPlane(target, src, gun, heavy, cause) {
   if (target.dead) return;
-  target.dead = true; target.dyingT = 0;
+  target.dead = true; target.dyingT = 0; target.fire = true;
+  target.deathCause = cause || 'shot';
+  target.wreck = null; target.splashed = false;
+  shedParts(target, target.deathCause);
   explodeAt(target.pos, true);
+  const by = src && src.label ? src.label : null;
+  const causeText = cause === 'pilot' ? 'Pilot killed by ' + (by || 'the enemy') + '.'
+    : cause === 'wing' ? 'Wing torn off by ' + (by || 'the enemy') + '.'
+    : cause === 'fire' ? 'Wrecked by fire.'
+    : 'Shot down by ' + (by || 'the enemy') + '.';
   if (target === player) {
     game.enemyKills++;
     if (game.mode === 'squad') feedAdd('You are down.', 'enemy');
-    endGame(false, 'Shot down by ' + (src ? src.label : 'the enemy') + '.');
+    if (game.mp) mp.lastHitCause = cause || 'shot';
+    endGame(false, causeText);
     return;
   }
   if (src === player) {
     game.kills++;
     game.hitKill = true; game.hitKillT = game.time; game.hitMag = 1;
     SFX.hitTick(true, heavy);
-    feedAdd(target.label + ' is down.', 'ally');
+    feedAdd(target.label + (cause === 'pilot' ? ' \u2014 pilot killed.' : cause === 'wing' ? ' \u2014 wing torn off.' : ' is down.'), 'ally');
   } else if (src && src.team === 'ally') {
     game.allyKills++;
     feedAdd(target.label + ' is down \u2014 ' + src.label + ' scores.', 'ally');
+  } else if (src && src.team === 'enemy') {
+    game.enemyKills++;
+    feedAdd(target.label + ' is down \u2014 ' + src.label + ' scores.', 'enemy');
+  } else if (target.team === 'enemy') {
+    game.allyKills++;
+    feedAdd(target.label + (cause === 'fire' ? ' burns and goes down.' : ' is down.'), 'ally');
   } else {
     game.enemyKills++;
-    feedAdd(target.label + ' is down \u2014 ' + (src ? src.label : 'hostile') + ' scores.', 'enemy');
+    feedAdd(target.label + ' goes down.', 'enemy');
   }
   if (target.team === 'enemy' && enemiesAllDown()) {
     game.focus = target;
-    if (game.mode === 'duel') endGame(true, target.label + ' is down.');
-    else endGame(true, 'All enemy fighters are down.');
+    if (game.mode === 'duel') {
+      endGame(true, cause === 'pilot' ? target.label + '\u2019s pilot is killed.'
+        : cause === 'wing' ? target.label + '\u2019s wing tears off.'
+        : target.label + ' is down.');
+    } else endGame(true, 'All enemy fighters are down.');
   }
 }
 
@@ -661,7 +1087,21 @@ function hitPlane(target, pos, gun, src) {
   }
   target.hull = Math.max(0, target.hull);
   target.hullFrac = clamp(target.hull / target.hullMax, 0, 1);
-  if (target.hull <= 0) killPlane(target, src, gun, heavy);
+
+  // subsystem hit: assign the round to an airframe component and apply its effects
+  const compId = pickComponent(target, pos);
+  const cc = target.comp[compId];
+  cc.hp = Math.max(0, cc.hp - dmg * (heavy ? 1.12 : 1.0));
+  if (compId === 'fuel' && compFrac(target, 'fuel') < 0.45 && Math.random() < 0.4) target.fire = true;
+  if (compId === 'engine' && compFrac(target, 'engine') <= 0.001) target.fire = true;
+  if (compId === 'wingL' && cc.hp <= 0) target.wingLost = -1;
+  if (compId === 'wingR' && cc.hp <= 0) target.wingLost = 1;
+  applyComponentState(target, false);
+
+  if (target.hull <= 0) { killPlane(target, src, gun, heavy, 'shot'); return; }
+  if (compFrac(target, 'pilot') <= 0.001) { killPlane(target, src, gun, heavy, 'pilot'); return; }
+  const wl = target.comp.wingL.hp <= 0 ? -1 : target.comp.wingR.hp <= 0 ? 1 : 0;
+  if (wl) { target.wingLost = wl; killPlane(target, src, gun, heavy, 'wing'); }
 }
 
 function terrainHit(p) {
@@ -673,23 +1113,28 @@ function terrainHit(p) {
   }
   return false;
 }
-function splashPlane(p, big) {
+function splashPlane(p, big, how) {
   if (p.splashed) return;
   p.splashed = true;
   p.gone = true;
   if (p.mesh) p.mesh.visible = false;
-  explodeAt(_hitPos.set(p.pos.x, 2, p.pos.z), big);
-  p.pos.y = 2;
-  emitSmoke(pools, p.pos.x, 4, p.pos.z, true);
+  const sea = how !== 'ground';
+  const y = sea ? 2 : Math.max(2, p.pos.y);
+  explodeAt(_hitPos.set(p.pos.x, y, p.pos.z), big);
+  if (sea) p.pos.y = 2;
+  for (let i = 0; i < 3; i++) emitSmoke(pools, p.pos.x + rnd(-5, 5), y + rnd(0, 5), p.pos.z + rnd(-5, 5), true);
+  p.wreck = null;
 }
 
 // Unforced loss: sea, cliffs or the barrage balloon.
 function crashPlane(e, how) {
   if (e.dead) return;
   if (e === player) {
-    e.dead = true;
+    e.dead = true; e.fire = true; e.deathCause = 'crash';
+    if (game.mp) { mp.lastHitBy = null; mp.lastHitCause = 'crash'; }
+    shedParts(e, 'crash');
     if (how === 'sea') {
-      splashPlane(e, true);
+      splashPlane(e, true, 'sea');
       endGame(false, 'Hit the water at ' + Math.round(e.speed * 3.6) + ' km/h.');
     } else if (how === 'balloon') {
       e.gone = true; e.mesh.visible = false;
@@ -697,14 +1142,20 @@ function crashPlane(e, how) {
       endGame(false, 'Flew into a barrage balloon.');
     } else {
       e.gone = true; e.mesh.visible = false;
-      explodeAt(e.pos, true);
+      explodeAt(_hitPos.set(e.pos.x, Math.max(2, e.pos.y), e.pos.z), true);
       endGame(false, 'Flew into the cliffs.');
     }
     return;
   }
-  e.dead = true; e.dyingT = 0; e.gone = true;
-  if (how === 'sea') splashPlane(e, true);
-  else { if (e.mesh) e.mesh.visible = false; explodeAt(how === 'balloon' ? _hitPos.set(e.pos.x, 620, e.pos.z) : e.pos, true); }
+  e.dead = true; e.dyingT = 0; e.fire = true; e.deathCause = 'crash';
+  shedParts(e, 'crash');
+  if (how === 'sea') { splashPlane(e, true, 'sea'); e.gone = true; }
+  else {
+    e.gone = true;
+    if (e.mesh) e.mesh.visible = false;
+    if (how === 'balloon') explodeAt(_hitPos.set(e.pos.x, 620, e.pos.z), true);
+    else { if (e.pos.y < 360) shedImpactDebris(e, 'ground'); explodeAt(_hitPos.set(e.pos.x, Math.max(2, e.pos.y), e.pos.z), true); }
+  }
   const what = how === 'sea' ? 'hit the water' : how === 'balloon' ? 'hit a barrage balloon' : 'flew into the cliffs';
   if (e.team === 'enemy') game.allyKills++; else game.enemyKills++;
   feedAdd(e.label + ' ' + what + '.', e.team === 'enemy' ? 'ally' : 'enemy');
@@ -755,7 +1206,9 @@ function placeBody(e, pos, dir, speed, thr) {
   e.dead = false; e.gone = false; e.splashed = false; e.fire = false; e.dyingT = 0;
   e.rt = makeGunState(e.tune);
   e.hull = e.tune.hull; e.hullMax = e.tune.hull; e.hullFrac = 1;
-  e.smokeT = 0; e.propSpin = Math.random() * 6;
+  makeComponents(e);
+  applyComponentState(e, true);
+  e.smokeT = 0; e.propSpin = Math.random() * 6; e.deathCause = '';
 }
 
 function prepEntity(e, spec, team, label) {
@@ -826,29 +1279,48 @@ function setupRound() {
     setCockpit(ownSpec, player.tune);
     player.cockpitSpec = ownSpec.id;
   }
+  game.mp = !!mp.joined;
+  mpRoundClear();
   setActiveSquad();
   // park every pooled airframe; the active ones are placed below
   for (const e of enemyPool.concat(allyPool)) {
     if (e.mesh) e.mesh.visible = false;
-    e.dead = true; e.gone = true; e.pilot = null; e.fire = false;
+    e.dead = true; e.gone = true; e.splashed = false; e.pilot = null; e.fire = false;
+    e.dyingT = 0; e.wreck = null; e.wingLost = 0;
   }
-  placeBody(player, _tmpA.set(0, 1400, -3000), FWD, 158, 0.8);
-  if (game.mode === 'duel') {
-    prepEntity(bot, foeSpec, 'enemy', foeSpec.pilot);
-    bot.tune.power *= 1.0;
-    const pat = pickOpening();
-    const sp = AI.openingSpawn(pat, player, _spawn);
-    placeBody(bot, sp.pos, sp.dir, sp.speed, 1);
-    bot.pilot = AI.newPilot(foeSpec.skill, {
-      seed: (Math.random() * 1e9) >>> 0,
-      fireLock: (pat === 'bounce_high' || pat === 'bounce_close' || pat === 'rear_low')
-        ? rnd(0.55, 0.95) : rnd(0.85, 1.35),
-    });
-    bot.pilot.hitCount = 0; bot.pilot.target = player; bot.pilot.retargetT = 1e9;
-    game.opening = pat; game.openingLabel = sp.label; game.openingSeed = bot.pilot.seed;
+  if (game.mp) {
+    // room skirmish: spawn on the sector rim and bring in one hostile
+    // airframe per connected pilot (they appear as their telemetry arrives)
+    const sp = mpPickSpawn();
+    placeBody(player, sp.pos, sp.dir, 158, 0.85);
+    for (const rec of netPeers.values()) {
+      if (netList.length >= MP_MAX_PEERS) break;
+      const e = mpEnsureEnt(rec);
+      e.inactive = true; e.gone = true; e.dead = false; e.hull = 0; e.hullFrac = 0; e.netSeen = false; e.wreck = null;
+      if (e.mesh) e.mesh.visible = false;
+    }
+    bot = netList[0] || enemyPool[0];
+    game.opening = 'room'; game.openingLabel = 'SQUADRON ROOM ' + mp.roomId; game.openingSeed = 0;
   } else {
-    setupSquadSpawns(ownSpec, foeSpec);
-    game.opening = 'squad'; game.openingLabel = 'SCRAMBLE \u00b7 4 vs 8'; game.openingSeed = 0;
+    mp.lastHitBy = null; mp.lastHitCause = '';
+    placeBody(player, _tmpA.set(0, 1400, -3000), FWD, 158, 0.8);
+    if (game.mode === 'duel') {
+      prepEntity(bot, foeSpec, 'enemy', foeSpec.pilot);
+      bot.tune.power *= 1.0;
+      const pat = pickOpening();
+      const sp = AI.openingSpawn(pat, player, _spawn);
+      placeBody(bot, sp.pos, sp.dir, sp.speed, 1);
+      bot.pilot = AI.newPilot(foeSpec.skill, {
+        seed: (Math.random() * 1e9) >>> 0,
+        fireLock: (pat === 'bounce_high' || pat === 'bounce_close' || pat === 'rear_low')
+          ? rnd(0.55, 0.95) : rnd(0.85, 1.35),
+      });
+      bot.pilot.hitCount = 0; bot.pilot.target = player; bot.pilot.retargetT = 1e9;
+      game.opening = pat; game.openingLabel = sp.label; game.openingSeed = bot.pilot.seed;
+    } else {
+      setupSquadSpawns(ownSpec, foeSpec);
+      game.opening = 'squad'; game.openingLabel = 'SCRAMBLE \u00b7 4 vs 8'; game.openingSeed = 0;
+    }
   }
 
   game.time = 0; game.rounds = 0; game.hits = 0; game.taken = 0; game.dmgTaken = 0;
@@ -862,7 +1334,7 @@ function setupRound() {
   $('paused').classList.add('hidden');
   $('hint').classList.add('hidden');
   buildGunRows(player);
-  $('bandwho').textContent = foeSpec.name.toUpperCase() + ' \u00b7 ' + foeSpec.pilot.toUpperCase();
+  $('bandwho').textContent = game.mp ? ('ROOM ' + mp.roomId) : (foeSpec.name.toUpperCase() + ' \u00b7 ' + foeSpec.pilot.toUpperCase());
   $('bandsub').textContent = '';
   $('bandwho').style.color = '';
   $('hitmark').classList.remove('on', 'kill', 'heavy');
@@ -882,9 +1354,12 @@ function setupRound() {
     player.cockpit.group.visible = false;
     player.cockpit.markDirty();
   }
-  if (game.mode === 'squad') feedAdd('SCRAMBLE \u2014 eight hostiles inbound. Good hunting.', 'info');
+  if (game.mp) feedAdd('ROOM ' + mp.roomId + ' \u2014 ' + (mp.peers.size + 1) + ' pilots in the fight. Good hunting.', 'info');
+  else if (game.mode === 'squad') feedAdd('SCRAMBLE \u2014 eight hostiles inbound. Good hunting.', 'info');
 
-  recenterAim(); mouse.fire = false;
+  recenterAim(); mouse.fire = false; mouse.zoom = false; zoomSm = 1;
+  game.compAlert = ''; game.compAlertT = -9;
+  touchFire = 0; gy.baseSet = false; gy.touchId = null;
   for (const k in keys) keys[k] = false;
   clearPools();
   camera.near = CAM.nearWorld; camera.far = CAM.farWorld;
@@ -896,6 +1371,17 @@ function setupRound() {
 
 function startGame() {
   if (game.phase === 'fly') return;
+  // A room code typed in the briefing joins that squadron before take-off;
+  // if the signalling network is unreachable we fall back to a solo sortie.
+  const code = el.room ? normRoomCode(el.room.value) : '';
+  if (code && !mp.joined && !mpSoloFallback) {
+    mpPendingStart = true;
+    if ((!mp.connecting || mp.connectingCode !== code) && el.startbtn) setText(el.startbtn, 'JOINING ROOM ' + code + '\u2026');
+    mpJoinRoom(code);
+    return;
+  }
+  mpSoloFallback = false; mpPendingStart = false;
+  if (el.startbtn) setText(el.startbtn, '[ ENTER ]\u00a0 TAKE OFF');
   SFX.ensure();
   SFX.startBed();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
@@ -903,20 +1389,31 @@ function startGame() {
   $('endsheet').classList.add('hidden');
   $('hud').classList.remove('hidden');
   game.phase = 'fly';
+  document.body.classList.add('flying');
   setupRound();
+  gy.baseSet = false;
+  if (game.touch) {
+    // gyro permission must be requested inside the user gesture
+    if (!gy.on) enableGyro(); else updTouchUI();
+  }
   requestLock();
   last = performance.now();
 }
 
 function enterBrief() {
   game.phase = 'brief'; game.paused = false; game.endShown = false;
+  game.mp = false; mpPendingStart = false; mpSoloFallback = false; game.mpRespawnAt = 0;
+  mpRoundClear();
+  if (el.startbtn) setText(el.startbtn, '[ ENTER ]\u00a0 TAKE OFF');
+  const rs0 = $('respawn'); if (rs0) rs0.classList.add('hidden');
   $('hud').classList.add('hidden');
   $('endsheet').classList.add('hidden');
   $('paused').classList.add('hidden');
   $('briefing').classList.remove('hidden');
-  document.body.classList.remove('locked', 'cockpit-view');
+  document.body.classList.remove('locked', 'cockpit-view', 'flying', 'gyro-on');
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch {} }
-  clearPools(); recenterAim(); mouse.fire = false;
+  clearPools(); recenterAim(); mouse.fire = false; mouse.zoom = false; zoomSm = 1;
+  touchFire = 0; gy.on = false; gy.baseSet = false;
   for (const k in keys) keys[k] = false;
 
   setEntityMesh(player, PLANES[game.selected]);
@@ -930,12 +1427,14 @@ function enterBrief() {
   setActiveSquad();
   for (const e of enemyPool.concat(allyPool)) {
     if (e.mesh) e.mesh.visible = false;
-    e.dead = true; e.gone = true; e.pilot = null;
+    e.dead = true; e.gone = true; e.splashed = false; e.pilot = null;
+    e.dyingT = 0; e.wreck = null; e.wingLost = 0;
   }
   game.hudTarget = null; game.focus = null;
   game.view = 'chase'; game.snapCam = true;
   camera.near = CAM.nearWorld; camera.far = CAM.farWorld; camera.fov = 40; camera.updateProjectionMatrix();
   renderBrief();
+  updMpUI();
   updateBriefCam(0);
 }
 function resetAndStart() { if (game.phase === 'over') startGame(); }
@@ -948,22 +1447,38 @@ function endGame(win, why) {
   if (game.phase !== 'fly') return;
   game.phase = 'over';
   game.win = win; game.why = why;
-  game.endAt = performance.now() + (win ? 1500 : 1750);
+  const endNow = performance.now();
+  game.endAt = endNow + (win ? 1500 : 1750);
   game.endShown = false; game.deathT = 0; game.deathAngle = Math.random() * TAU;
+  if (game.mp) {
+    // room skirmish: report the loss (with the attacker's id for kill credit)
+    // and schedule a fresh airframe after the death cam
+    game.mpRespawnAt = endNow + 4600;
+    mp.sendEv({ k: 'down', by: mp.lastHitBy ? mp.lastHitBy.id : null, cause: mp.lastHitCause || 'shot' });
+    mp.lastHitBy = null; mp.lastHitCause = '';
+    game.focus = null;
+  }
   game.paused = false;
   $('paused').classList.add('hidden');
   $('hud').classList.add('hidden');
   for (const k in keys) keys[k] = false;
-  mouse.fire = false;
+  mouse.fire = false; mouse.zoom = false; touchFire = 0;
   recenterAim();
   clearTracers();
   if (player.cockpit) player.cockpit.group.visible = false;
   if (document.pointerLockElement) { try { document.exitPointerLock(); } catch {} }
-  document.body.classList.remove('locked', 'cockpit-view');
+  document.body.classList.remove('locked', 'cockpit-view', 'flying', 'gyro-on');
 }
 function showEndSheet() {
   if (game.endShown) return;
   game.endShown = true;
+  if (game.mp) {
+    const rs = $('respawn'); if (!rs) return;
+    const rw = $('respawn-why'); if (rw) rw.textContent = game.why || 'Shot down.';
+    const ri = $('respawn-in'); if (ri) ri.textContent = '';
+    rs.classList.remove('hidden');
+    return;
+  }
   const own = PLANES[game.selected], foe = PLANES[game.enemy];
   $('verdict').textContent = game.win ? 'VICTORY' : 'DOWNED';
   $('verdict').className = game.win ? 'good' : 'bad';
@@ -986,6 +1501,15 @@ const _aimWorld = new THREE.Vector3(), _aimRay = new THREE.Vector3(), _aimRight 
 const _aimFwd = new THREE.Vector3(), _aimEye = new THREE.Vector3();
 const _aimRel = new THREE.Vector3(), _aimLead = new THREE.Vector3(), _yUp = new THREE.Vector3(0, 1, 0);
 function readPlayerInput(dt) {
+  // Gyro steering: tilt the phone like a yoke. The world-up vector in the
+  // handset frame comes from beta/gamma, rotated into the current screen
+  // orientation; the neutral pose is captured when gyro is enabled/reset.
+  if (gy.on && gy.have) {
+    const gs = gyroSteer(gy.beta, gy.gamma);
+    const gk = 1 - Math.exp(-dt * 15);
+    aim.x += (gs.x - aim.x) * gk;
+    aim.y += (gs.y - aim.y) * gk;
+  }
   const k = 1 - Math.exp(-dt * 26);
   aimSm.x += (aim.x - aimSm.x) * k;
   aimSm.y += (aim.y - aimSm.y) * k;
@@ -1000,7 +1524,7 @@ function readPlayerInput(dt) {
   _in.y = clamp(dz(aimSm.y) + kp, -1, 1);
   const th = ((keys.ShiftLeft || keys.ShiftRight) ? 1 : 0) - ((keys.ControlLeft || keys.ControlRight) ? 1 : 0);
   _in.thr = clamp(player.thr + th * 0.62 * dt, 0.25, 1);
-  _in.fire = !!keys.Space || mouse.fire;
+  _in.fire = !!keys.Space || mouse.fire || touchFire > 0;
   // The pointer circle picks a point in the world along the camera ray, and the
   // nose is aimed from the aircraft itself at that point, so the chase camera's
   // offset adds no parallax. The depth is the firing solution (the exact
@@ -1093,17 +1617,39 @@ function syncVisuals(dt) {
 function damageSmoke(dt) {
   for (const e of allPlanes()) {
     if (e.dead || e.gone) continue;
-    if (e.hullFrac < 0.34) {
+    if (!e.comp) continue;
+    const eng = compFrac(e, 'engine'), oil = compFrac(e, 'oil'), cool = compFrac(e, 'coolant');
+    const fuel = compFrac(e, 'fuel'), wing = Math.min(compFrac(e, 'wingL'), compFrac(e, 'wingR'));
+    const critical = e.fire || e.hullFrac < 0.20 || eng < 0.22 || fuel < 0.22;
+    const smoking = critical || e.hullFrac < 0.36 || eng < 0.60 || oil < 0.65 || cool < 0.65 || fuel < 0.60 || wing < 0.32;
+    if (smoking) {
       e.smokeT -= dt;
       if (e.smokeT <= 0) {
-        e.smokeT = e.hullFrac < 0.15 ? 0.085 : 0.16;
-        emitSmoke(pools, e.pos.x, e.pos.y, e.pos.z, e.hullFrac < 0.15);
+        e.smokeT = critical ? 0.075 : 0.16;
+        emitSmoke(pools, e.pos.x, e.pos.y, e.pos.z, critical);
       }
     }
-    if (e.hullFrac < 0.15 && Math.random() < dt * 16) {
-      _tmpB.set(0, 0, 1).applyQuaternion(e.quat).multiplyScalar(e.tune.spec.length * 0.3).add(e.pos);
+    if (e.fire) {
+      if (Math.random() < dt * 24) {
+        _tmpB.set(rnd(-1.5, 1.5), rnd(-0.5, 1.5), rnd(-1.5, 1.5)).applyQuaternion(e.quat).add(e.pos);
+        burstSparks(pools, _tmpB, 1);
+      }
+    } else if ((eng < 0.25 || e.hullFrac < 0.15) && Math.random() < dt * 13) {
+      _tmpB.set(0, 0, -1).applyQuaternion(e.quat).multiplyScalar(e.tune.spec.length * 0.32).add(e.pos);
       burstSparks(pools, _tmpB, 1);
     }
+  }
+}
+
+// Aircraft fires burn the airframe down over time; a burning fighter that is
+// not finished off still goes down on its own.
+function updateFires(dt) {
+  for (const e of allPlanes()) {
+    if (e.dead || e.gone || !e.fire || e.net) continue;
+    const rate = e === player ? 2.3 : 2.9;
+    e.hull = Math.max(0, e.hull - rate * dt);
+    e.hullFrac = clamp(e.hull / e.hullMax, 0, 1);
+    if (e.hull <= 0) killPlane(e, null, null, false, 'fire');
   }
 }
 
@@ -1161,12 +1707,15 @@ function stepAIPlane(e, dt) {
   if (!P) return;
   const tgt = P.target;
   if (!tgt || tgt.dead || tgt.gone || tgt.hull <= 0 || !planeAlive(tgt)) return;
+  const Te = effTune(e);
   const dec = AI.think(P, {
-    bot: e, target: tgt, T: e.tune, tT: tgt.tune,
+    bot: e, target: tgt, T: Te, tT: tgt.tuneEff || effTune(tgt),
     time: game.time, dt, hits: P.hitCount || 0, ceiling: 4600,
   });
-  e.fire = dec.fire;
-  stepFlight(e, dec, e.tune, dt);
+  e.thinkFire = dec.fire;
+  e.firing = dec.fire;
+  stepFlight(e, dec, Te, dt);
+  applyDamageEffects(e, dt);
   const g = updateGuns(e, dec.fire, dt);
   if (g.firing) {
     game.botShots += g.shots;
@@ -1179,9 +1728,11 @@ function updateFly(dt) {
   game.time += dt;
 
   const input = readPlayerInput(dt);
-  stepFlight(player, input, player.tune, dt);
+  stepFlight(player, input, effTune(player), dt);
+  applyDamageEffects(player, dt);
   const pg = updateGuns(player, input.fire, dt);
   game.rounds = player.rt.rounds;
+  if (pg.firing && game.mp) mp.sendFire(pg.topGunId, pg.shots);
   SFX.gunTick(dt, pg.firing, { mg: pg.mg, cannon: pg.cannon, heavy: pg.heavy });
   if (pg.firing) {
     game.kick = Math.min(1, game.kick + pg.maxKick * 0.16 + 0.025);
@@ -1204,43 +1755,37 @@ function updateFly(dt) {
   // hostile and friendly pilots: same instructor, their own airframes
   assignAITargets(dt);
   for (const e of allies) {
-    if (e.dead) {
-      if (!e.gone) {
-        e.dyingT += dt; spiral(e, dt, 0.85);
-        if (e.pos.y < 8) splashPlane(e, true);
-        else if (e.dyingT > 4.5 || e.pos.y < 12) { e.gone = true; if (e.mesh) e.mesh.visible = false; }
-      }
-    } else stepAIPlane(e, dt);
+    if (e.dead) { if (!e.gone) wreckStep(e, dt); }
+    else stepAIPlane(e, dt);
   }
   for (const e of enemies) {
-    if (e.dead) {
-      if (!e.gone) {
-        e.dyingT += dt; spiral(e, dt, 0.85);
-        if (e.pos.y < 8) splashPlane(e, true);
-        else if (e.dyingT > 4.5 || e.pos.y < 12) { e.gone = true; if (e.mesh) e.mesh.visible = false; }
-      }
-    } else stepAIPlane(e, dt);
+    if (e.net) continue;   // remote pilots are integrated by mpUpdate
+    if (e.dead) { if (!e.gone) wreckStep(e, dt); }
+    else stepAIPlane(e, dt);
   }
 
   // the world
   world.balloon.position.y = 620 + Math.sin(game.time * 0.24) * 11;
   world.balloon.getWorldPosition(_balloonPos);
   for (const e of allPlanes()) {
-    if (e.dead || e.gone) continue;
+    if (e.net || e.dead || e.gone) continue;   // remotes report their own crashes
     if (e.pos.distanceTo(_balloonPos) < 19) crashPlane(e, 'balloon');
     if (game.phase !== 'fly') return;
   }
   for (const e of allPlanes()) {
-    if (e.dead || e.gone) continue;
+    if (e.net || e.dead || e.gone) continue;
     if (e.pos.y < 12) crashPlane(e, 'sea');
     else if (terrainHit(e)) crashPlane(e, 'cliffs');
     if (game.phase !== 'fly') return;
   }
 
+  updateFires(dt);
+  if (game.phase !== 'fly') return;
   syncVisuals(dt);
   updateTracers(dt, true);
   updateSmokes(pools, dt);
   updateSparks(pools, dt);
+  updateDebris(pools, dt);
   damageSmoke(dt);
   SFX.engine(player.thr, player.speed);
   if (player.stalled && game.time - game.lastStall > 1.7) {
@@ -1255,46 +1800,74 @@ function updateFly(dt) {
 }
 
 /* ================================================================ death cam */
-function spiral(p, dt, rate) {
-  p.quat.multiply(_qStall.setFromAxisAngle(X_AXIS, -0.9 * dt * rate));
-  p.quat.multiply(_qRoll.setFromAxisAngle(ROLL_AXIS, 1.5 * dt * rate));
-  p.quat.normalize();
-  p.speed = Math.min(245, p.speed + 26 * dt);
-  _nf.set(0, 0, -1).applyQuaternion(p.quat);
-  p.pos.addScaledVector(_nf, p.speed * dt);
-  p.pos.y -= 6 * dt;
-  p.smokeT -= dt;
-  if (p.smokeT <= 0) {
-    p.smokeT = 0.06;
-    emitSmoke(pools, p.pos.x, p.pos.y, p.pos.z, true);
-    burstSparks(pools, p.pos, 1);
+// Dead airframes are real wrecks: the engine is gone, so they fall under
+// gravity with drag and tumble, burning, until they hit the sea (or cliffs).
+// Nothing disappears in mid-air; parts already torn off fall separately.
+const _wq = new THREE.Quaternion(), _wAxis = new THREE.Vector3();
+function initWreck(e) {
+  const w = e.wreck || (e.wreck = { omega: new THREE.Vector3(), drag: 0.022 });
+  w.omega.set(rnd(0.45, 1.2), rnd(-0.75, 0.75), rnd(-1.9, 1.9) + (e.wingLost || 0) * 2.8);
+  w.drag = 0.022;
+  // engine gone and the wing stalls: the nose drops into a steep dive and
+  // the wreck falls away, no matter how steeply it was climbing when hit
+  const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 140;
+  e.vel.x *= 0.35; e.vel.z *= 0.35;
+  e.vel.y = Math.min(e.vel.y * 0.3, -0.9 * sp);
+  e.smokeT = 0;
+}
+function wreckStep(e, dt) {
+  e.dyingT += dt;
+  if (!e.wreck) initWreck(e);
+  const w = e.wreck;
+  e.vel.y -= 9.81 * dt;
+  e.vel.multiplyScalar(Math.exp(-w.drag * dt));
+  e.pos.addScaledVector(e.vel, dt);
+  const spin = w.omega.length();
+  if (spin > 1e-5) {
+    _wq.setFromAxisAngle(_wAxis.copy(w.omega).divideScalar(spin), spin * dt);
+    e.quat.premultiply(_wq).normalize();
   }
+  w.omega.multiplyScalar(Math.exp(-0.10 * dt));
+  e.smokeT -= dt;
+  if (e.smokeT <= 0) {
+    e.smokeT = 0.05;
+    emitSmoke(pools, e.pos.x, e.pos.y, e.pos.z, true);
+    if (Math.random() < 0.45) burstSparks(pools, e.pos, 1);
+  }
+  if (e.pos.y <= 3.2 || terrainHit(e)) impactWreck(e, e.pos.y <= 3.2 ? 'sea' : 'ground');
+}
+function impactWreck(e, how) {
+  if (e.gone) return;
+  shedImpactDebris(e, how);
+  e.fire = true;
+  splashPlane(e, true, how);
 }
 
 function updateDeathCam(dt) {
   game.deathT += dt;
   game.time += dt;
   for (const e of allPlanes()) {
-    if (e.dead && !e.gone) {
-      spiral(e, dt, e === player ? 1 : 0.85);
-      e.dyingT = (e.dyingT || 0) + dt;
-      if (e.pos.y < 8) splashPlane(e, true);
-      else if (e.dyingT > 6 && e !== game.focus) { e.gone = true; if (e.mesh) e.mesh.visible = false; }
-    }
+    if (!e.net && e.dead && !e.gone) wreckStep(e, dt);
   }
-  if (!player.dead && !player.gone) stepFlight(player, { x: 0, y: 0, thr: 0.8 }, player.tune, dt);
+  if (!player.dead && !player.gone) {
+    stepFlight(player, { x: 0, y: 0, thr: 0.8 }, effTune(player), dt);
+    applyDamageEffects(player, dt);
+  }
   assignAITargets(0);
   for (const e of [...allies, ...enemies]) {
-    if (e.dead || e.gone || !e.pilot) continue;
+    if (e.net || e.dead || e.gone || !e.pilot) continue;
     const tgt = e.pilot.target;
     if (tgt && planeAlive(tgt)) {
+      const Te = effTune(e);
       const dec = AI.think(e.pilot, {
-        bot: e, target: tgt, T: e.tune, tT: tgt.tune,
+        bot: e, target: tgt, T: Te, tT: tgt.tuneEff || effTune(tgt),
         time: game.time, dt, hits: e.pilot.hitCount || 0, ceiling: 4600,
       });
-      stepFlight(e, dec, e.tune, dt);
+      stepFlight(e, dec, Te, dt);
+      applyDamageEffects(e, dt);
     }
   }
+  updateFires(dt);
   for (const e of allPlanes()) {
     if (!e.mesh) continue;
     e.mesh.position.copy(e.pos);
@@ -1308,6 +1881,7 @@ function updateDeathCam(dt) {
   updateTracers(dt, false);
   updateSmokes(pools, dt);
   updateSparks(pools, dt);
+  updateDebris(pools, dt);
   damageSmoke(dt);
   SFX.engine(player.dead ? 0.08 : player.thr, player.speed);
 
@@ -1381,6 +1955,12 @@ function updateCamera(dt) {
   if (_camUp.lengthSq() < 1e-4) _camUp.set(0, 1, 0).applyQuaternion(player.quat);
   _camUp.normalize();
 
+  // Right mouse (or touch ZOOM button) pulls the field of view in slightly;
+  // it is a focus zoom, the aim circle still sits where it points.
+  const zoomT = (mouse.zoom && game.phase === 'fly') ? CAM.zoomFov : 1;
+  zoomSm += (zoomT - zoomSm) * (1 - Math.exp(-dt * 12));
+  if (Math.abs(zoomSm - zoomT) < 0.0006) zoomSm = zoomT;
+
   if (game.view === 'cockpit' && !player.dead && !player.gone) {
     // The cockpit camera lives in the pilot's head: it sits at the pilot's eye
     // on the airframe and its "up" is the pilot's own head-up vector, rolled
@@ -1407,19 +1987,19 @@ function updateCamera(dt) {
       camera.rotateZ(rnd(-1, 1) * jit * 0.5);
     }
     camera.near = CAM.nearWorld; camera.far = CAM.farWorld;
-    camera.fov = CAM.cockpitFov;
+    camera.fov = CAM.cockpitFov * zoomSm;
     camPos.copy(_eyeW);
-    camFovCur = CAM.cockpitFov;
+    camFovCur = CAM.cockpitFov * zoomSm;
     game.snapCam = false;
   } else {
     if (game.snapCam) {
-      camFovCur = CAM.fov;
+      camFovCur = CAM.fov * zoomSm;
       camPos.copy(player.pos).addScaledVector(_camFwd, -CAM.back).addScaledVector(_camUp, CAM.up);
       game.snapCam = false;
     } else {
       _camWant.copy(player.pos).addScaledVector(_camFwd, -CAM.back).addScaledVector(_camUp, CAM.up);
       camPos.lerp(_camWant, 1 - Math.exp(-dt * 14));
-      camFovCur += (CAM.fov - camFovCur) * (1 - Math.exp(-dt * 6));
+      camFovCur += (CAM.fov * zoomSm - camFovCur) * (1 - Math.exp(-dt * 6));
     }
     camera.position.copy(camPos);
     const jitter = Math.max(game.shake, player.stalled ? 0.15 : 0, game.kick * 0.32);
@@ -1438,12 +2018,644 @@ function updateCamera(dt) {
   camera.updateMatrixWorld();
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
 }
+/* ============================================================== multiplayer */
+// Squadron dogfight: every other pilot in the Trystero room is a hostile
+// airframe in this arena. The local simulation stays authoritative over the
+// local aircraft; remote aircraft are dead-reckoned between 20 Hz telemetry
+// packets, hits are detected by the shooter and applied by the target.
+const netPeers = new Map();   // peerId -> { id, label, specId, ent, last, applied, ... }
+const netList = [];           // remote entities of the current room round (enemies === netList)
+const MP_BASE_LEAD = 0.055, MP_LERP_KP = 12, MP_LERP_KQ = 14, MP_LERP_KV = 8;
+const MP_MAX_PEERS = 15;
+let mpPendingStart = false, mpErrCode = '', mpCopyT = 0, mpSoloFallback = false;
+const _mpQ = new THREE.Quaternion(), _mpQ2 = new THREE.Quaternion(), _mpAxis = new THREE.Vector3();
+const _mpFwd = new THREE.Vector3(), _mpRight = new THREE.Vector3(), _mpUp = new THREE.Vector3();
+const _mpV = new THREE.Vector3(), _mpCol = new THREE.Color();
+
+const mp = createNet({
+  getState: mpBuildState,
+  onStatus: () => { updMpUI(); },
+  onPeers: () => {},
+  onPeerJoin: (id, label) => mpPeerJoin(id, label),
+  onPeerLeave: (id) => mpPeerLeave(id),
+  onState: (id, msg, recvAt) => mpOnState(id, msg, recvAt),
+  onFire: (id, msg) => mpOnFire(id, msg),
+  onHit: (id, msg) => mpOnHit(id, msg),
+  onEv: (id, msg) => mpOnEv(id, msg),
+});
+
+function mpNewRec(id, label) {
+  return {
+    id, label: label || callsignFor(id), specId: 'bf109g6', ent: null,
+    last: null, applied: null, recvAt: 0, lagMin: Infinity, respawnTs: 0, joinedAt: performance.now(),
+    prevTs: null, prevRecvAt: 0, jitMin: Infinity, extraMs: null,
+  };
+}
+function mpBuildState(now) {
+  const up = (game.phase === 'fly' || game.phase === 'over') && game.mp;
+  const st = {
+    a: up ? 1 : 0,
+    n: mp.label || callsignFor(mp.selfId || 'pilot'),
+    i: player.spec.id,
+    k: game.kills,
+  };
+  if (up) {
+    st.d = (player.dead || player.gone) ? 1 : 0;
+    st.h = Math.round(clamp(player.hull / player.hullMax, 0, 1) * 1000) / 1000;
+    st.p = [Math.round(player.pos.x * 100) / 100, Math.round(player.pos.y * 100) / 100, Math.round(player.pos.z * 100) / 100];
+    st.v = [Math.round(player.vel.x * 100) / 100, Math.round(player.vel.y * 100) / 100, Math.round(player.vel.z * 100) / 100];
+    const q = player.quat;
+    st.q = [Math.round(q.x * 1e4) / 1e4, Math.round(q.y * 1e4) / 1e4, Math.round(q.z * 1e4) / 1e4, Math.round(q.w * 1e4) / 1e4];
+    const w = player.omega;
+    st.w = [Math.round(w.x * 1000) / 1000, Math.round(w.y * 1000) / 1000, Math.round(w.z * 1000) / 1000];
+    st.t = Math.round(player.thr * 100) / 100;
+  }
+  return st;
+}
+
+function mpPickSpawn() {
+  const n = 8, i = Math.floor(Math.random() * n);
+  const a = (i / n) * TAU, cx = 0, cz = -4200, r = 2700;
+  const pos = new THREE.Vector3(cx + Math.sin(a) * r, 1300 + (i % 3) * 190, cz + Math.cos(a) * r);
+  const dir = new THREE.Vector3(cx - pos.x, 40, cz - pos.z).normalize();
+  return { pos, dir };
+}
+
+/* ------------------------------------------------------------- callsigns */
+// Each remote aircraft carries a camera-facing nameplate above it: callsign,
+// airframe and a live hull bar.
+function makeCallsignMarker(e) {
+  const cv = document.createElement('canvas');
+  cv.width = 320; cv.height = 80;
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, depthTest: true, fog: false });
+  const sp = new THREE.Sprite(mat);
+  sp.visible = false; sp.renderOrder = 4;
+  scene.add(sp);
+  e._mkCv = cv; e._mkTex = tex; e._mkHull = -1;
+  mpMarkerDraw(e);
+  return sp;
+}
+function mpMarkerDraw(e) {
+  const cv = e._mkCv; if (!cv) return;
+  const g = cv.getContext('2d');
+  g.clearRect(0, 0, 320, 80);
+  const hf = clamp(e.hullFrac, 0, 1);
+  e._mkHull = hf;
+  g.fillStyle = 'rgba(10,12,16,0.55)';
+  g.fillRect(4, 6, 312, 68);
+  g.strokeStyle = 'rgba(255,178,126,0.85)'; g.lineWidth = 2;
+  g.strokeRect(4, 6, 312, 68);
+  g.font = '700 25px Consolas, "Courier New", monospace';
+  g.textBaseline = 'middle';
+  g.fillStyle = '#ffd9b8';
+  g.fillText((e.label + ' \u00b7 ' + e.spec.name).toUpperCase().slice(0, 19), 14, 27);
+  g.fillStyle = 'rgba(233,228,211,0.2)'; g.fillRect(14, 49, 292, 12);
+  g.fillStyle = hf > 0.5 ? '#f0a93c' : hf > 0.22 ? '#ff8a4a' : '#e2553f';
+  g.fillRect(14, 49, Math.max(2, 292 * hf), 12);
+  if (e._mkTex) e._mkTex.needsUpdate = true;
+}
+function mpMarkerTick(e) {
+  const m = e.marker; if (!m) return;
+  if (e.dead || e.gone || e.inactive) { if (m.visible) m.visible = false; return; }
+  if (Math.abs((e.hullFrac || 0) - (e._mkHull == null ? -1 : e._mkHull)) > 0.04) mpMarkerDraw(e);
+  const dx = e.pos.x - camera.position.x, dy = e.pos.y - camera.position.y, dz = e.pos.z - camera.position.z;
+  const dist = Math.hypot(dx, dy, dz);
+  if (dist < 14 || dist > 5200) { if (m.visible) m.visible = false; return; }
+  m.visible = true;
+  m.position.set(e.pos.x, e.pos.y + e.tune.spec.length * 0.5 + 3.8, e.pos.z);
+  const w = clamp(dist * 0.135, 6, 900);
+  m.scale.set(w, w * 0.25, 1);
+}
+
+function mpDisposeRemote(e) {
+  if (!e) return;
+  if (e.mesh) { disposeMesh(e.mesh); e.mesh = null; }
+  if (e.marker) {
+    scene.remove(e.marker);
+    if (e.marker.material) {
+      if (e.marker.material.map) e.marker.material.map.dispose();
+      e.marker.material.dispose();
+    }
+    e.marker = null;
+  }
+  e._mkCv = null; e._mkTex = null;
+}
+function mpEnsureEnt(rec) {
+  if (rec.ent) return rec.ent;
+  const spec = PLANES[rec.specId] || PLANES[game.enemy];
+  const e = makeEntity(spec, true, 'enemy', rec.label);
+  e.net = true; e.peerId = rec.id; e.pilot = null; e.inactive = true; e.gone = true; e.dead = false;
+  e.hull = 0; e.hullFrac = 0; e.netSeen = false;
+  e.netPos = new THREE.Vector3(); e.netVel = new THREE.Vector3();
+  e.netQuat = new THREE.Quaternion(); e.netOmega = new THREE.Vector3();
+  e.netThr = 0.85; e.peer = rec;
+  prepEntity(e, spec, 'enemy', rec.label);
+  e.net = true; e.peerId = rec.id; e.pilot = null;
+  e.mesh.visible = false;
+  e.marker = makeCallsignMarker(e);
+  rec.ent = e;
+  netList.push(e);
+  return e;
+}
+function mpPlaceRemote(e, p, q, v) {
+  _mpV.set(p[0], p[1], p[2]);
+  const vx = v ? v[0] : 0, vy = v ? v[1] : 0, vz = v ? v[2] : -150;
+  const sp = Math.hypot(vx, vy, vz) || 150;
+  _mpFwd.set(vx / sp, vy / sp, vz / sp);
+  if (!isFinite(_mpFwd.x) || _mpFwd.lengthSq() < 0.5) _mpFwd.set(0, 0, -1);
+  placeBody(e, _mpV, _mpFwd, clamp(sp, 40, 260), 0.85);
+  e.quat.set(q[0], q[1], q[2], q[3]).normalize();
+  e.vel.set(vx, vy, vz); e.speed = sp;
+  e.netPos.copy(e.pos); e.netVel.copy(e.vel); e.netQuat.copy(e.quat); e.netOmega.set(0, 0, 0);
+  e.netThr = 0.85; e.netSeen = true; e.inactive = false; e.gone = false; e.dead = false; e.netCreditDone = false;
+  e.wreck = null; e._mkHull = -1;
+  if (e.mesh) { e.mesh.position.copy(e.pos); e.mesh.quaternion.copy(e.quat); e.mesh.visible = true; }
+  mpMarkerDraw(e);
+}
+function mpStepRemote(e, dt) {
+  // dead reckoning between packets: the predicted state keeps flying with
+  // the last reported velocity and body rates ...
+  e.netPos.addScaledVector(e.netVel, dt);
+  const w = e.netOmega, wl = w.length();
+  if (wl > 1e-4) {
+    _mpQ.setFromAxisAngle(_mpAxis.copy(w).divideScalar(wl), wl * dt);
+    e.netQuat.multiply(_mpQ).normalize();
+  }
+  // ... and the rendered body chases it smoothly (no rubber-banding)
+  const kp = 1 - Math.exp(-dt * MP_LERP_KP), kq = 1 - Math.exp(-dt * MP_LERP_KQ), kv = 1 - Math.exp(-dt * MP_LERP_KV);
+  e.pos.lerp(e.netPos, kp);
+  e.vel.lerp(e.netVel, kv);
+  e.quat.slerp(e.netQuat, kq);
+  e.speed = e.vel.length();
+  e.thr = e.netThr;
+}
+function mpConsumeState(rec, ent) {
+  const msg = rec.last;
+  if (!msg || msg === rec.applied) return;
+  if (rec.respawnTs && (msg.ts || 0) < rec.respawnTs) return;   // pre-respawn packet still in flight
+  rec.applied = msg;
+  if (!msg.a) {
+    ent.inactive = true; ent.gone = true; ent.dead = false; ent.hull = 0; ent.hullFrac = 0; ent.fire = false;
+    if (ent.mesh) ent.mesh.visible = false;
+    return;
+  }
+  const p = msg.p, v = msg.v, q = msg.q;
+  if (!p || !v || !q) return;
+  if (msg.i && PLANES[msg.i] && ent.spec.id !== msg.i) {
+    prepEntity(ent, PLANES[msg.i], 'enemy', rec.label);
+    ent.net = true; ent.peerId = rec.id; ent.pilot = null; ent.wreck = null; ent._mkHull = -1;
+    mpMarkerDraw(ent);
+  }
+  if (msg.n && msg.n !== rec.label) {
+    rec.label = String(msg.n).slice(0, 12);
+    if (ent.label !== rec.label) { ent.label = rec.label; mpMarkerDraw(ent); }
+  }
+  if (msg.d) {
+    if (!ent.dead) mpNetDown(ent, null, 'shot');
+    ent.hull = 0; ent.hullFrac = 0;
+    return;
+  }
+  if (ent.inactive || ent.dead || !ent.netSeen) mpPlaceRemote(ent, p, q, v);
+  // Network jitter buffer: compare arrival spacing with send spacing (both are
+  // clock-domain independent, so the peers' performance.now() origins don't
+  // matter). Excess delay above the best-case transit is added as extra
+  // extrapolation lead, keeping remote motion steady on a jittery link.
+  if (rec.prevTs != null) {
+    const dRecv = rec.recvAt - rec.prevRecvAt;
+    const dSend = (msg.ts || 0) - rec.prevTs;
+    if (dSend > 0 && dSend < 500 && dRecv >= 0 && dRecv < 1500) {
+      const jit = clamp(dRecv - dSend, 0, 150);
+      if (jit < rec.jitMin) rec.jitMin = jit;
+      const extraMs = clamp(jit - rec.jitMin, 0, 140);
+      rec.extraMs = rec.extraMs == null ? extraMs : rec.extraMs + (extraMs - rec.extraMs) * 0.25;
+    }
+  }
+  rec.prevTs = msg.ts || 0; rec.prevRecvAt = rec.recvAt;
+  const extra = clamp((rec.extraMs || 0) / 1000, 0, 0.14);
+  const lead = MP_BASE_LEAD + extra + 1 / MP_LERP_KP;
+  const leadQ = MP_BASE_LEAD + extra + 1 / MP_LERP_KQ;
+  _mpV.set(v[0], v[1], v[2]);
+  ent.netPos.set(p[0], p[1], p[2]).addScaledVector(_mpV, lead);
+  ent.netVel.copy(_mpV);
+  ent.netThr = msg.t != null ? msg.t : 0.8;
+  if (msg.w) ent.netOmega.set(msg.w[0], msg.w[1], msg.w[2]); else ent.netOmega.set(0, 0, 0);
+  _mpQ.set(q[0], q[1], q[2], q[3]).normalize();
+  const wl = ent.netOmega.length();
+  if (wl > 1e-4) {
+    _mpQ2.setFromAxisAngle(_mpAxis.copy(ent.netOmega).divideScalar(wl), wl * leadQ);
+    _mpQ.multiply(_mpQ2).normalize();
+  }
+  ent.netQuat.copy(_mpQ);
+  const h = clamp(msg.h != null ? msg.h : 1, 0, 1);
+  if (h !== ent.hullFrac) { ent.hullFrac = h; ent.hull = h * ent.hullMax; }
+  // teleport-sized corrections snap instead of gliding across the sky
+  if (ent.pos.distanceToSquared(ent.netPos) > 60 * 60) {
+    ent.pos.copy(ent.netPos); ent.quat.copy(ent.netQuat); ent.vel.copy(ent.netVel);
+  }
+}
+
+function mpNetDown(ent, byId, cause) {
+  if (!ent.net) return;
+  if (!ent.dead) {
+    ent.dead = true; ent.dyingT = 0; ent.fire = true; ent.deathCause = cause || 'shot';
+    ent.wreck = null; ent.splashed = false;
+    if (ent.mesh) ent.mesh.visible = true;
+    shedParts(ent, ent.deathCause);
+    explodeAt(ent.pos, true);
+  }
+  if (ent.netCreditDone) return;
+  const mine = byId && byId === mp.selfId;
+  if (mine) {
+    ent.netCreditDone = true;
+    game.kills++;
+    game.hitKill = true; game.hitKillT = game.time; game.hitMag = 1;
+    SFX.hitTick(true, true);
+    feedAdd(ent.label + (cause === 'pilot' ? ' \u2014 pilot killed.' : cause === 'wing' ? ' \u2014 wing torn off.' : ' is down.'), 'ally');
+    return;
+  }
+  const killer = byId && netPeers.get(byId);
+  if (killer) { ent.netCreditDone = true; feedAdd(ent.label + ' is down \u2014 ' + killer.label + ' scores.', 'ally'); }
+  else feedAdd(ent.label + (cause === 'fire' ? ' burns and goes down.' : cause === 'crash' ? ' goes down.' : ' is down.'), 'ally');
+}
+
+// Shooter-side hit resolution against a remote aircraft: sparks and the hit
+// marker play immediately; the target's machine deducts the damage.
+function hitNetRemote(target, pos, gun) {
+  if (!target.net || target.dead || target.gone) return;
+  const heavy = gun.kind === 'heavy' || gun.kind === 'cannon';
+  burstSparks(pools, pos, gun.kind === 'heavy' ? 12 : heavy ? 7 : 3);
+  if (Math.random() < (heavy ? 0.42 : 0.14)) emitSmoke(pools, pos.x, pos.y, pos.z, false);
+  game.hits++;
+  game.hitT = game.time; game.hitHeavy = heavy;
+  game.hitMag = Math.max(game.hitMag, gun.kind === 'heavy' ? 1 : heavy ? 0.72 : 0.42);
+  if (game.time - game.lastTick > 0.055) { game.lastTick = game.time; SFX.hitTick(false, heavy); }
+  mp.sendHit(target.peerId, gun.dmg, gun.id, pickComponent(target, pos));
+}
+
+// The local airframe has been hit by a remote pilot's round (authoritative
+// on this machine): apply hull + component damage and maybe go down.
+function mpApplyNetHit(msg, fromId) {
+  if (!game.mp || player.dead || game.phase === 'brief') return;
+  const gDef = GUNS[msg.g] || GUNS.m2_50;
+  const dmg = clamp(+msg.d || gDef.dmg, 0.05, 120);
+  const heavy = gDef.kind === 'heavy' || gDef.kind === 'cannon';
+  const attacker = netPeers.get(fromId);
+  const aLabel = attacker ? attacker.label : 'A hostile';
+  game.taken++; game.dmgTaken += dmg;
+  game.shake = Math.min(1, game.shake + (gDef.kind === 'heavy' ? 0.55 : heavy ? 0.32 : 0.135));
+  game.vig = Math.min(1, game.vig + (gDef.kind === 'heavy' ? 0.55 : heavy ? 0.34 : 0.18));
+  if (game.time - game.lastTakenSfx > 0.07) { game.lastTakenSfx = game.time; SFX.hit(); }
+  _tmpB.set(rnd(-2.4, 2.4), rnd(-1, 1), rnd(-2.4, 2.4)).applyQuaternion(player.quat).add(player.pos);
+  burstSparks(pools, _tmpB, heavy ? 6 : 3);
+  player.hull = Math.max(0, player.hull - dmg);
+  player.hullFrac = clamp(player.hull / player.hullMax, 0, 1);
+  const compId = COMP_ORDER.includes(msg.c) ? msg.c : pickComponent(player, _tmpB);
+  const cc = player.comp[compId];
+  cc.hp = Math.max(0, cc.hp - dmg * (heavy ? 1.12 : 1.0));
+  if (compId === 'fuel' && compFrac(player, 'fuel') < 0.45 && Math.random() < 0.4) player.fire = true;
+  if (compId === 'engine' && compFrac(player, 'engine') <= 0.001) player.fire = true;
+  if (compId === 'wingL' && cc.hp <= 0) player.wingLost = -1;
+  if (compId === 'wingR' && cc.hp <= 0) player.wingLost = 1;
+  applyComponentState(player, false);
+  const gun = { id: msg.g || gDef.id, name: gDef.name, kind: gDef.kind, dmg, cal: gDef.cal };
+  const src = { label: aLabel, team: 'enemy', net: true, peerId: fromId };
+  mp.lastHitBy = { id: fromId, label: aLabel };
+  mp.lastHitCause = 'shot';
+  if (player.hull <= 0) { killPlane(player, src, gun, heavy, 'shot'); return; }
+  if (compFrac(player, 'pilot') <= 0.001) { killPlane(player, src, gun, heavy, 'pilot'); return; }
+  if (player.comp.wingL.hp <= 0 || player.comp.wingR.hp <= 0) killPlane(player, src, gun, heavy, 'wing');
+}
+
+function mpOnFire(peerId, msg) {
+  if (!game.mp || game.phase === 'brief') return;
+  const rec = netPeers.get(peerId), e = rec && rec.ent;
+  if (!e || e.dead || e.gone || e.inactive || !e.mesh) return;
+  const gun = e.tune.guns.find((g) => g.id === msg.g) || e.tune.guns[0];
+  if (!gun) return;
+  const n = clamp(Math.round(msg.n || 1), 1, 4);
+  _mpFwd.set(0, 0, -1).applyQuaternion(e.quat);
+  _mpRight.set(1, 0, 0).applyQuaternion(e.quat);
+  _mpUp.set(0, 1, 0).applyQuaternion(e.quat);
+  const nose = e.tune.spec.length * 0.42;
+  const box = { x: 0, y: 0.04, g: gun };
+  for (let i = 0; i < n; i++) {
+    box.x = (gun.x.length ? gun.x[(i + (msg.k || 0)) % gun.x.length] : 0) * 0.85;
+    spawnRound(e, box, _mpFwd, _mpRight, _mpUp, nose);
+  }
+  const d = e.pos.distanceTo(player.pos);
+  if (d < 1700) SFX.botGun(d, gun.kind === 'heavy' ? 'heavy' : gun.kind === 'cannon' ? 'cannon' : 'mg');
+}
+function mpOnHit(_peerId, msg) {
+  if (!msg || (msg.t && msg.t !== mp.selfId)) return;
+  mpApplyNetHit(msg, _peerId);
+}
+function mpOnEv(peerId, msg) {
+  if (!game.mp || game.phase === 'brief') return;
+  const rec = netPeers.get(peerId);
+  if (!rec) return;
+  if (msg.k === 'down') {
+    const ent = rec.ent;
+    if (ent) mpNetDown(ent, msg.by || null, msg.cause || 'shot');
+  } else if (msg.k === 'spawn') {
+    if (msg.ts) rec.respawnTs = msg.ts;
+    if (msg.p && msg.q && msg.v && msg.ts) {
+      if (rec.last && (rec.last.ts || 0) >= msg.ts) return;   // a newer packet already moved them
+      const ent = rec.ent || mpEnsureEnt(rec);
+      if (msg.i && PLANES[msg.i] && ent.spec.id !== msg.i) prepEntity(ent, PLANES[msg.i], 'enemy', rec.label);
+      ent.net = true; ent.peerId = rec.id; ent.pilot = null;
+      mpPlaceRemote(ent, msg.p, msg.q, msg.v);
+    }
+  }
+}
+function mpOnState(id, msg, recvAt) {
+  let rec = netPeers.get(id);
+  if (!rec) {
+    rec = mpNewRec(id, msg && msg.n);
+    netPeers.set(id, rec);
+    updMpUI();
+  }
+  rec.last = msg; rec.recvAt = recvAt;
+  if (msg && msg.n) rec.label = String(msg.n).slice(0, 12);
+  if (msg && msg.i && PLANES[msg.i]) rec.specId = msg.i;
+  if (!game.mp) updMpUI();
+}
+function mpPeerJoin(id) {
+  let rec = netPeers.get(id);
+  if (!rec) { rec = mpNewRec(id); netPeers.set(id, rec); }
+  if (game.mp && game.phase !== 'brief') {
+    if (!rec.ent) mpEnsureEnt(rec);
+    if (!rec.joinedMsg) { rec.joinedMsg = true; feedAdd(rec.label + ' joined the fight.', 'info'); }
+  }
+  updMpUI();
+}
+function mpPeerLeave(id) {
+  const rec = netPeers.get(id);
+  if (rec && rec.ent) {
+    const e = rec.ent, i = netList.indexOf(e);
+    if (i >= 0) netList.splice(i, 1);
+    mpDisposeRemote(e);
+    rec.ent = null;
+    if (game.hudTarget === e) game.hudTarget = null;
+    if (game.focus === e) game.focus = null;
+    if (game.mp && game.phase !== 'brief') feedAdd(rec.label + ' left the fight.', 'info');
+  }
+  netPeers.delete(id);
+  updMpUI();
+}
+function mpRoundClear() {
+  for (const e of netList) mpDisposeRemote(e);
+  netList.length = 0;
+  for (const rec of netPeers.values()) { rec.ent = null; rec.applied = null; rec.lagMin = Infinity; rec.respawnTs = 0; rec.last = null; rec.recvAt = 0; rec.joinedMsg = false; rec.prevTs = null; rec.prevRecvAt = 0; rec.jitMin = Infinity; rec.extraMs = null; }
+  game.hudTarget = null; game.focus = null;
+}
+
+// Endless room skirmish: after a short death-cam a downed pilot is back in
+// the air at a fresh sector point with a full airframe.
+function mpRespawnPlayer() {
+  if (!game.mp) return;
+  const sp = mpPickSpawn();
+  clearPools();
+  placeBody(player, sp.pos, sp.dir, 158, 0.85);
+  if (player.cockpit) { player.cockpit.markDirty(); player.cockpit.group.visible = false; }
+  mp.lastHitBy = null; mp.lastHitCause = '';
+  game.time = 0; game.deathT = 0; game.endShown = false; game.endAt = 0; game.mpRespawnAt = 0;
+  game.paused = false; game.focus = null; game.hudTarget = null; game.snapCam = true;
+  game.hitKill = false; game.hitMag = 0; game.compAlert = ''; game.compAlertT = -9;
+  game.rounds = 0; game.hits = 0;
+  game.win = false; game.why = '';
+  recenterAim(); zoomSm = 1; mouse.fire = false; mouse.zoom = false; touchFire = 0; gy.baseSet = false;
+  for (const k in keys) keys[k] = false;
+  $('endsheet').classList.add('hidden');
+  const rs = $('respawn'); if (rs) rs.classList.add('hidden');
+  $('hud').classList.remove('hidden');
+  document.body.classList.add('flying');
+  document.body.classList.toggle('cockpit-view', game.view === 'cockpit');
+  document.body.classList.toggle('gyro-on', !!(game.touch && gy.on && gy.have));
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  game.phase = 'fly';
+  camera.near = CAM.nearWorld; camera.far = CAM.farWorld;
+  camera.fov = game.view === 'cockpit' ? CAM.cockpitFov : CAM.fov;
+  camera.updateProjectionMatrix();
+  game.snapCam = true;
+  resetHudCache();
+  game.lastStall = -9; game.lastTick = -9; game.lastTakenSfx = -9; game.lastWarn = -9; game.lastHotSfx = -9;
+  SFX.ensure(); SFX.startBed();
+  last = performance.now();
+  mp.sendEv({
+    k: 'spawn', ts: Math.round(performance.now()), i: player.spec.id,
+    p: [Math.round(player.pos.x * 100) / 100, Math.round(player.pos.y * 100) / 100, Math.round(player.pos.z * 100) / 100],
+    v: [Math.round(player.vel.x * 100) / 100, Math.round(player.vel.y * 100) / 100, Math.round(player.vel.z * 100) / 100],
+    q: [player.quat.x, player.quat.y, player.quat.z, player.quat.w],
+  });
+  requestLock();
+}
+
+function mpUpdate(dt) {
+  if (!mp.joined) return;
+  const now = performance.now();
+  mp.update(now);
+  if (!game.mp) return;
+  for (let i = netList.length - 1; i >= 0; i--) {
+    const e = netList[i], rec = e.peer;
+    if (!rec || rec.ent !== e) { netList.splice(i, 1); continue; }
+    mpConsumeState(rec, e);
+    if (!e.inactive) {
+      if (e.dead) { if (!e.gone) wreckStep(e, dt); }
+      else if (game.phase !== 'brief') mpStepRemote(e, dt);
+    }
+    if (e.mesh) {
+      e.mesh.position.copy(e.pos);
+      e.mesh.quaternion.copy(e.quat);
+      e.mesh.visible = !e.gone && !e.inactive;
+    }
+    mpMarkerTick(e);
+  }
+}
+
+/* ------------------------------------------------------------ room UI glue */
+function syncRoomURL(code) {
+  try {
+    const u = new URL(location.href);
+    if (code) u.searchParams.set('room', code); else u.searchParams.delete('room');
+    history.replaceState(null, '', u.toString());
+  } catch {}
+}
+function updMpUI() {
+  const st = el['mp-status'] || $('mp-status'); if (!st) return;
+  let text = '', cls = '';
+  const flying = [...netPeers.values()].filter((r) => r.last && r.last.a).length + (game.mp ? 1 : 0);
+  if (mp.connecting) {
+    text = 'JOINING ROOM ' + (mp.connectingCode || '') + '\u2026';
+  } else if (mp.joined) {
+    const n = mp.peers.size + 1;
+    if (n > 1) {
+      text = game.phase === 'brief'
+        ? 'ROOM ' + mp.roomId + ' \u00b7 ' + n + ' PILOTS CONNECTED' + (flying > 1 ? ' \u00b7 ' + (flying - 1) + ' IN THE AIR' : ' \u00b7 READY')
+        : 'ROOM ' + mp.roomId + ' \u00b7 ' + n + ' PILOTS CONNECTED \u00b7 ' + flying + ' IN THE AIR';
+    } else {
+      text = 'ROOM ' + mp.roomId + ' \u00b7 WAITING FOR OTHER PILOTS \u2014 SHARE THE LINK';
+    }
+    cls = 'on';
+  } else if (mp.err) {
+    text = mpSoloFallback ? 'ROOM UNAVAILABLE \u00b7 FLYING SOLO' : 'ROOM UNAVAILABLE \u00b7 ' + mp.err.slice(0, 48).toUpperCase();
+    cls = 'err';
+  } else {
+    text = 'SOLO SORTIE \u00b7 ENTER A ROOM CODE TO FLY AGAINST FRIENDS';
+  }
+  setText(st, text);
+  setCls(st, 'on', cls === 'on');
+  setCls(st, 'err', cls === 'err');
+  const copyBtn = el.mpcopy || $('mpcopy');
+  if (copyBtn && performance.now() > mpCopyT) setText(copyBtn, 'COPY INVITE LINK');
+  const pl = el.pleave || $('pleave');
+  if (pl) setCls(pl, 'hidden', !mp.joined);
+}
+function copyFallback(text) {
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    document.execCommand('copy');
+    document.body.removeChild(ta);
+  } catch {}
+}
+function mpCopyInvite() {
+  let code = normRoomCode(el.room ? el.room.value : '');
+  if (!code) {
+    code = makeRoomCode(4);
+    if (el.room) el.room.value = code;
+    syncRoomURL(code);
+    if (!mp.joined) mpJoinRoom(code);
+  }
+  const url = location.origin + location.pathname + '?room=' + code;
+  const done = () => {
+    mpCopyT = performance.now() + 1700;
+    if (el.mpcopy) setText(el.mpcopy, 'COPIED \u2713');
+    setTimeout(updMpUI, 1800);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(done, () => { copyFallback(url); done(); });
+  } else { copyFallback(url); done(); }
+  updMpUI();
+}
+async function mpJoinRoom(code) {
+  code = normRoomCode(code);
+  mpErrCode = '';
+  if (!code) { mpLeaveRoom(); return { ok: false }; }
+  if (el.room) el.room.value = code;
+  syncRoomURL(code);
+  updMpUI();
+  const res = (mp.joined && mp.roomId === code) ? { ok: true, roomId: code } : await mp.join(code);
+  if (res && res.ok) {
+    mpErrCode = ''; mpSoloFallback = false;
+    if (mpPendingStart && game.phase === 'brief') {
+      mpPendingStart = false;
+      if (el.startbtn) setText(el.startbtn, '[ ENTER ]\u00a0 TAKE OFF');
+      startGame();
+    }
+  } else {
+    mpErrCode = code;
+    if (mpPendingStart && game.phase === 'brief') {
+      // couldn't reach the signalling network: take off solo instead
+      mpPendingStart = false; mpSoloFallback = true;
+      if (el.startbtn) setText(el.startbtn, '[ ENTER ]\u00a0 TAKE OFF');
+      startGame();
+    }
+  }
+  if (game.phase === 'brief') renderBrief();
+  updMpUI();
+  return res;
+}
+function mpLeaveRoom() {
+  mpPendingStart = false; mpErrCode = ''; mpSoloFallback = false;
+  if (el.startbtn) setText(el.startbtn, '[ ENTER ]\u00a0 TAKE OFF');
+  mp.leave();
+  mpRoundClear();
+  for (const rec of netPeers.values()) { if (rec.ent) { mpDisposeRemote(rec.ent); rec.ent = null; } }
+  netPeers.clear();
+  mp.lastHitBy = null; mp.lastHitCause = '';
+  if (el.room) el.room.value = '';
+  syncRoomURL('');
+  if (game.phase !== 'brief') enterBrief();
+  else { renderBrief(); updMpUI(); }
+}
+function wireMpUI() {
+  const room = el.room; if (!room) return;
+  room.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') { e.preventDefault(); room.blur(); mpJoinRoom(room.value); }
+    else if (e.key === 'Escape') room.blur();
+  });
+  room.addEventListener('input', () => {
+    mpErrCode = ''; mpSoloFallback = false;
+    const c = normRoomCode(room.value);
+    if (room.value !== c) room.value = c;
+    if (!c) { if (mp.joined || mp.connecting) mpLeaveRoom(); else syncRoomURL(''); }
+    updMpUI();
+  });
+  room.addEventListener('change', () => {
+    mpSoloFallback = false;
+    const c = normRoomCode(room.value);
+    if (!c) { if (mp.joined || mp.connecting) mpLeaveRoom(); else { syncRoomURL(''); updMpUI(); } }
+    else if (!mp.joined || mp.roomId !== c || mp.connecting) mpJoinRoom(c);
+  });
+  room.addEventListener('blur', () => { room.value = normRoomCode(room.value); });
+  room.addEventListener('focus', () => mp.warm());
+  if (el.mpjoin) el.mpjoin.addEventListener('click', () => {
+    let c = normRoomCode(room.value);
+    if (!c) { c = makeRoomCode(4); room.value = c; }
+    if (el.mpjoin.blur) el.mpjoin.blur();
+    mpSoloFallback = false;
+    mpJoinRoom(c);
+  });
+  if (el.mpcopy) el.mpcopy.addEventListener('click', () => { mpCopyInvite(); if (el.mpcopy.blur) el.mpcopy.blur(); });
+  if (el.pleave) el.pleave.addEventListener('click', () => { mpLeaveRoom(); if (el.pleave && el.pleave.blur) el.pleave.blur(); });
+  if (el.respawnBtn) el.respawnBtn.addEventListener('click', () => { if (game.mp) mpRespawnPlayer(); });
+  // deep link: ?room=CODE joins that squadron on load
+  try {
+    const c0 = normRoomCode(new URLSearchParams(location.search).get('room') || '');
+    if (c0) { room.value = c0; mpJoinRoom(c0); }
+    // otherwise fetch the Trystero module in the background while the pilot
+    // reads the briefing, so joining a room later is instant
+    else setTimeout(() => mp.warm(), 700);
+  } catch {}
+  updMpUI();
+}
+
 /* ===================================================================== HUD */
 const el = {};
 function bindHud() {
   for (const id of ['alt', 'spd', 'thrbar', 'thrpct', 'gload', 'hullbar', 'hullpct', 'heatbar', 'heatpct',
     'ammo', 'gunrows', 'bandwho', 'bandsub', 'warn', 'arrow', 'vig', 'reticle', 'lock', 'lead',
-    'stickmark', 'hitmark', 'paused', 'hint', 'keyhint', 'hud', 'teamMode', 'teamA', 'teamE', 'killfeed']) el[id] = $(id);
+    'stickmark', 'hitmark', 'paused', 'hint', 'keyhint', 'hud', 'teamMode', 'teamA', 'teamE', 'killfeed',
+    'locks', 'dmg-list', 'touch', 't-hint', 'tb-fire', 'tb-gyro', 'tb-zoom', 'tb-view', 'tb-pause',
+    'tb-thr-up', 'tb-thr-dn', 'mpjoin', 'mpcopy', 'pleave', 'mp-status', 'pilots', 'startbtn',
+    'respawn', 'respawn-why', 'respawn-in', 'respawn-btn']) el[id] = $(id);
+  el.room = $('room-code');
+  el.respawnBtn = $('respawn-btn');
+  el.respawnIn = $('respawn-in');
+  el.respawnWhy = $('respawn-why');
+  el.dmgList = $('dmg-list');
+  el.dmgNodes = [...document.querySelectorAll('#dmg [data-comp]')];
+  el.tk = [];
+}
+const _tkPath = 'M-20 -12 v-8 h8 M20 -12 v-8 h-8 M-20 12 v8 h8 M20 12 v8 h-8';
+function ensureBrackets(n) {
+  if (!el.locks) return;
+  while (el.tk.length < n) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('class', 'tk'); svg.setAttribute('width', '54'); svg.setAttribute('height', '54');
+    svg.setAttribute('viewBox', '-27 -27 54 54');
+    const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    p.setAttribute('d', _tkPath);
+    svg.appendChild(p);
+    el.locks.appendChild(svg);
+    el.tk.push(svg);
+  }
 }
 function buildGunRows(e) {
   el.gunrows.innerHTML = e.rt.rows.map((r) =>
@@ -1502,11 +2714,21 @@ function updateHUD() {
   // ---- team status + kill feed
   let allyAlive = 1, enemyAlive = 0;
   for (const e of allies) if (!e.dead) allyAlive++;
-  for (const e of enemies) if (!e.dead) enemyAlive++;
-  setText(el.teamMode, game.mode === 'squad' ? 'SCRAMBLE' : 'DUEL');
-  setText(el.teamA, 'ALLIES ' + allyAlive + '/' + (allies.length + 1));
-  setText(el.teamE, 'HOSTILES ' + enemyAlive + '/' + enemies.length);
-  setCls(el.teamA, 'low', allyAlive <= 2 && game.mode === 'squad');
+  for (const e of enemies) if (!e.dead && !e.gone && !e.inactive) enemyAlive++;
+  if (game.mp) {
+    const pilots = 1 + enemyAlive + allies.filter((e) => !e.dead).length;
+    setText(el.teamMode, 'SKIRMISH');
+    setText(el.teamA, 'PILOTS ' + pilots);
+    setText(el.teamE, 'KILLS ' + game.kills);
+    setCls(el.teamA, 'low', pilots <= 1);
+    if (el.pilots) { setText(el.pilots, 'ROOM ' + mp.roomId); setCls(el.pilots, 'hidden', false); }
+  } else {
+    setText(el.teamMode, game.mode === 'squad' ? 'SCRAMBLE' : 'DUEL');
+    setText(el.teamA, 'ALLIES ' + allyAlive + '/' + (allies.length + 1));
+    setText(el.teamE, 'HOSTILES ' + enemyAlive + '/' + enemies.length);
+    setCls(el.teamA, 'low', allyAlive <= 2 && game.mode === 'squad');
+    if (el.pilots) setCls(el.pilots, 'hidden', true);
+  }
   {
     const live = game.feed.filter((f) => game.time - f.t < 4.6);
     const key = live.map((f) => f.text + (game.time - f.t > 3.4 ? '~' : '')).join('|');
@@ -1548,7 +2770,7 @@ function updateHUD() {
   const ndc = ht ? _hNdc.copy(ht.pos).project(camera) : _hNdc.set(2, 2, 0);
   const onScreen = !!ht && camDirFwd && Math.abs(ndc.x) < 0.97 && Math.abs(ndc.y) < 0.97 && ndc.z < 1;
 
-  if (ht && dist < 2400 && onScreen) {
+  if (ht && dist < 4500 && onScreen) {
     const s = clamp(1500 / Math.max(1, dist), 0.55, 1.4);
     setStyle(el.lock, 'left', ((ndc.x * 0.5 + 0.5) * W) + 'px');
     setStyle(el.lock, 'top', ((-ndc.y * 0.5 + 0.5) * H) + 'px');
@@ -1581,15 +2803,46 @@ function updateHUD() {
     setStyle(el.lead, 'opacity', '0');
   }
 
+  // every other live fighter gets its own bracket: all hostiles amber (the
+  // focus target keeps the big red #lock) and wingmen cool blue
+  {
+    const marks = [];
+    for (const e of enemies) if (planeAlive(e) && e !== ht) marks.push(e);
+    for (const e of allies) if (planeAlive(e)) marks.push(e);
+    ensureBrackets(marks.length);
+    for (let i = 0; i < el.tk.length; i++) {
+      const node = el.tk[i], e = marks[i];
+      let show = false;
+      if (e) {
+        const dx = e.pos.x - player.pos.x, dy = e.pos.y - player.pos.y, dz = e.pos.z - player.pos.z;
+        const de = Math.hypot(dx, dy, dz);
+        const front = _hCam.copy(e.pos).applyMatrix4(camera.matrixWorldInverse).z < 0;
+        if (front && de < 5200) {
+          const p = _hNdc.copy(e.pos).project(camera);
+          if (Math.abs(p.x) < 0.97 && Math.abs(p.y) < 0.97 && p.z < 1) {
+            const s = clamp(1150 / Math.max(1, de), 0.36, 1.2);
+            setStyle(node, 'left', ((p.x * 0.5 + 0.5) * W) + 'px');
+            setStyle(node, 'top', ((-p.y * 0.5 + 0.5) * H) + 'px');
+            setStyle(node, 'transform', 'translate(-50%,-50%) scale(' + s.toFixed(2) + ')');
+            setStyle(node, 'opacity', clamp(0.92 - de / 6500, 0.28, 0.7).toFixed(2));
+            setCls(node, 'ally', e.team === 'ally');
+            show = true;
+          }
+        }
+      }
+      if (!show) setStyle(node, 'opacity', '0');
+    }
+  }
+
   // gun-line sight: the reticle and the hit ticks sit where the nose (gun
   // line) actually points, so the sight visibly converges onto the pointer
   // drawn at the depth of the aim point, so with the nose on the pointer the
   // sight sits exactly under the pointer circle (no perspective offset)
   _hGun.copy(player.pos).addScaledVector(fwd, game.aimDist || 650).project(camera);
-  let gx = (_hGun.x * 0.5 + 0.5) * W, gy = (-_hGun.y * 0.5 + 0.5) * H;
-  if (!isFinite(gx) || !isFinite(gy) || _hGun.z > 1) { gx = W / 2; gy = H / 2; }
-  gx = clamp(gx, 22, W - 22); gy = clamp(gy, 22, H - 22);
-  const gxs = gx.toFixed(1) + 'px', gys = gy.toFixed(1) + 'px';
+  let gx = (_hGun.x * 0.5 + 0.5) * W, gyh = (-_hGun.y * 0.5 + 0.5) * H;
+  if (!isFinite(gx) || !isFinite(gyh) || _hGun.z > 1) { gx = W / 2; gyh = H / 2; }
+  gx = clamp(gx, 22, W - 22); gyh = clamp(gyh, 22, H - 22);
+  const gxs = gx.toFixed(1) + 'px', gys = gyh.toFixed(1) + 'px';
   setStyle(el.reticle, 'left', gxs);
   setStyle(el.reticle, 'top', gys);
   setStyle(el.hitmark, 'left', gxs);
@@ -1597,6 +2850,38 @@ function updateHUD() {
   setCls(el.reticle, 'hot', rt.overheated);
   setCls(el.reticle, 'warm', !rt.overheated && rt.heat > T.heatWarn);
   setStyle(el.reticle, 'transform', 'translate(-50%,-50%) scale(' + (1 + game.kick * 0.16).toFixed(3) + ')');
+
+  // ---- own-aircraft component damage schematic
+  for (let i = 0; i < el.dmgNodes.length; i++) {
+    const node = el.dmgNodes[i], id = node.getAttribute('data-comp');
+    let frac;
+    if (id === 'hull') frac = player.hullFrac;
+    else if (id === 'wingL' && player.wingLost === -1) frac = 0;
+    else if (id === 'wingR' && player.wingLost === 1) frac = 0;
+    else frac = compFrac(player, id);
+    const st = stateOfFrac(frac);
+    setCls(node, 's-light', st === 'light');
+    setCls(node, 's-heavy', st === 'heavy');
+    setCls(node, 's-crit', st === 'crit');
+  }
+  {
+    let txt = '', crit = false;
+    if (game.compAlert && game.time - game.compAlertT < 2.4) {
+      txt = game.compAlert;
+      crit = txt.indexOf('LOST') >= 0;
+    } else {
+      const worst = [];
+      for (const id of COMP_ORDER) {
+        const f = compFrac(player, id), st = stateOfFrac(f);
+        if (st === 'heavy' || st === 'crit') worst.push([st === 'crit' ? 0 : 1, f, id]);
+      }
+      worst.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      txt = worst.slice(0, 2).map((w) => COMP_NAMES[w[2]] + (w[0] === 0 ? ' LOST' : '')).join(' \u00b7 ');
+      crit = worst.length > 0 && worst[0][0] === 0;
+    }
+    setText(el.dmgList, txt);
+    setCls(el.dmgList, 'crit', crit);
+  }
 
   // ---- warnings
   let warn = '', red = false;
@@ -1666,8 +2951,16 @@ function updateHUD() {
   }
 
   setStyle(el.vig, 'opacity', String(clamp(game.vig * 0.68 + (1 - player.hullFrac) * 0.26, 0, 0.9).toFixed(3)));
-  setCls(el.hint, 'hidden', document.pointerLockElement === renderer.domElement || game.lockFallback || game.paused);
+  setCls(el.hint, 'hidden', game.touch || document.pointerLockElement === renderer.domElement || game.lockFallback || game.paused);
   setStyle(el.keyhint, 'opacity', (game.time < 9 || game.view === 'cockpit') ? '0.62' : '0.26');
+  if (game.touch) {
+    const on = gy.on && gy.have;
+    setCls(el['tb-gyro'], 'on', on);
+    setText(el['tb-gyro'], on ? 'GYRO \u2713' : 'GYRO');
+    setText(el['t-hint'], on ? 'TILT PHONE TO STEER \u00b7 HOLD SCREEN TO FIRE'
+      : (gy.err === 'NO GYRO' ? 'DRAG TO STEER & FIRE \u00b7 GYRO UNAVAILABLE' : 'DRAG TO STEER & FIRE \u00b7 TAP GYRO TO TILT-STEER'));
+    setCls(el['t-hint'], 'hidden', !(game.time < 9 && game.time > 0.4));
+  }
 }
 
 /* ================================================================= briefing */
@@ -1715,9 +3008,11 @@ function renderBrief() {
   $('modes').innerHTML =
     `<button type="button" class="mode${game.mode === 'duel' ? ' on' : ''}" data-mode="duel">DUEL <span>1 v 1</span></button>` +
     `<button type="button" class="mode${game.mode === 'squad' ? ' on' : ''}" data-mode="squad">SCRAMBLE <span>4 v 8</span></button>`;
-  $('mode-line').textContent = game.mode === 'squad'
-    ? 'You lead three wingmen (Blue section) against eight hostile fighters. Blue tracers are friendly, orange are hostile.'
-    : 'A single opposing ace, one on one. Pick your opening and win the duel.';
+  $('mode-line').textContent = mp.joined
+    ? 'ROOM SKIRMISH \u00b7 every other pilot in room ' + mp.roomId + ' is hostile \u00b7 downed pilots respawn.'
+    : game.mode === 'squad'
+      ? 'Lead three wingmen vs eight hostiles \u00b7 blue tracers are friendly.'
+      : 'One opposing ace, one on one \u00b7 pick your opening and win.';
 }
 
 function refreshBriefScene() {
@@ -1731,7 +3026,8 @@ function refreshBriefScene() {
   setActiveSquad();
   for (const e of enemyPool.concat(allyPool)) {
     if (e.mesh) e.mesh.visible = false;
-    e.dead = true; e.gone = true; e.pilot = null;
+    e.dead = true; e.gone = true; e.splashed = false; e.pilot = null;
+    e.dyingT = 0; e.wreck = null; e.wingLost = 0;
   }
 }
 
@@ -1839,9 +3135,18 @@ function frame(now) {
   } else if (game.phase === 'over') {
     updateDeathCam(dt);
     if (!game.endShown && performance.now() >= game.endAt) showEndSheet();
+    if (game.mp && game.endShown) {
+      const left = Math.max(0, game.mpRespawnAt - performance.now());
+      const rin = el.respawnIn || $('respawn-in');
+      if (rin) setText(rin, 'BACK IN THE AIR IN ' + Math.ceil(left / 1000) + '\u2026');
+      if (left <= 0) mpRespawnPlayer();
+    }
   }
+  mpUpdate(dt);
   updateWorld(dt);
-  renderScene();
+  // window.__DF_NORENDER is a test-only switch: it keeps the simulation and
+  // network loops running at full rate on software-rendered CI browsers
+  if (!window.__DF_NORENDER) renderScene();
 }
 
 /* ===================================================================== API */
@@ -1858,7 +3163,50 @@ window.__df = {
   PLANES, PLANE_ORDER, GUNS, NATIONS, AI, SFX, Fl, models, AI_: AI,
   enemyPool, allyPool,
   get enemies() { return enemies; }, get allies() { return allies; }, get bot() { return bot; },
-  setMode,
+  setMode, gy, enableGyro, gyroTap, recalibrateGyro, gyroSteer,
+  gyroInput(beta, gamma, angle) {
+    if (angle != null) gy.forceAngle = angle;
+    gy.beta = beta; gy.gamma = gamma; gy.have = true;
+  },
+  setTouch(v) {
+    game.touch = v !== false;
+    const on = game.touch;
+    gy.on = false; gy.have = false; gy.baseSet = false;
+    document.body.classList.toggle('touch', on);
+    if (!on) document.body.classList.remove('gyro-on', 'flying');
+  },
+  get touchFire() { return touchFire; },
+  mp, mpJoin: mpJoinRoom, mpLeave: mpLeaveRoom, mpCopyInvite, mpRespawn: mpRespawnPlayer,
+  get netPeers() { return netPeers; }, get netList() { return netList; },
+  mpStatus() {
+    return {
+      joined: mp.joined, connecting: mp.connecting, roomId: mp.roomId, selfId: mp.selfId, label: mp.label,
+      err: mp.err, url: mp.url, peers: [...mp.peers.keys()], stats: Object.assign({}, mp.stats),
+      gameMp: game.mp, net: netList.map((e) => ({
+        label: e.label, spec: e.spec.id, inactive: !!e.inactive, dead: !!e.dead, gone: !!e.gone,
+        hull: +e.hull.toFixed(1), x: +e.pos.x.toFixed(1), y: +e.pos.y.toFixed(1), z: +e.pos.z.toFixed(1),
+        hasMarker: !!e.marker && e.marker.visible, meshVisible: !!(e.mesh && e.mesh.visible),
+        netSeen: !!e.netSeen, peerId: e.peerId,
+      })),
+    };
+  },
+  // test hooks: inject a synthetic remote packet / hit without a second tab
+  mpInjectState(id, msg) {
+    let rec = netPeers.get(id);
+    if (!rec) { rec = mpNewRec(id, msg && msg.n); netPeers.set(id, rec); }
+    if (msg && msg.n) rec.label = String(msg.n).slice(0, 12);
+    if (msg && msg.i && PLANES[msg.i]) rec.specId = msg.i;
+    if (game.mp && game.phase !== 'brief' && !rec.ent) mpEnsureEnt(rec);
+    rec.last = msg; rec.recvAt = performance.now();
+    if (game.mp && rec.ent) mpConsumeState(rec, rec.ent);
+    updMpUI();
+  },
+  mpInjectHit(peerId, msg) { mpApplyNetHit(msg, peerId); },
+  mpInjectEv(peerId, msg) {
+    let rec = netPeers.get(peerId);
+    if (!rec) { rec = mpNewRec(peerId); netPeers.set(peerId, rec); }
+    mpOnEv(peerId, msg);
+  },
   start: startGame, restart: startGame, pause: pauseGame, resume: resumeGame, brief: enterBrief,
   toggleView, selectPlane, setEnemy, render: renderScene, res: RES,
   setRenderScale(v) { RES.auto = false; RES.scale = clamp(+v || 1, 0.25, 1); applyResolution(); },
@@ -1919,6 +3267,8 @@ window.__df = {
 };
 
 bindHud();
+wireTouchUI();
+wireMpUI();
 enterBrief();
 requestAnimationFrame((t) => { last = t; frame(t); });
 

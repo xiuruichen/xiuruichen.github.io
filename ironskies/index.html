@@ -2,7 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Iron Skies - 1944</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231b2f4b'/%3E%3Cpath d='M16 7l2.2 6.2h6.5l-5.3 3.8 2 6.2-5.4-3.9-5.4 3.9 2-6.2-5.3-3.8h6.5z' fill='%23e9e4d3'/%3E%3C/svg%3E">
 <style>
@@ -24,9 +27,16 @@
     color: var(--paper);
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+    overscroll-behavior: none;
   }
-  #app { position: fixed; inset: 0; }
-  #app canvas { display: block; }
+  #app { position: fixed; inset: 0; touch-action: none; }
+  #app canvas { display: block; touch-action: none; }
+  button, select, .card, .tab { -webkit-tap-highlight-color: transparent; }
+  .touch-only { display: none; }
+  body.touch .touch-only { display: flex; }
+  body.touch .desk-only { display: none; }
   .hidden { display: none !important; }
   body.locked { cursor: none; }
   button { font-family: var(--mono); }
@@ -106,7 +116,8 @@
 
   .keys { margin-top: 2px; }
   .keys .krow { margin: 3px 0; font-size: 10.5px; }
-  .keys .v { color: var(--dim); text-align: right; }
+  .keys .krow .k { white-space: nowrap; }
+  .keys .v { color: var(--dim); text-align: right; white-space: normal; }
 
   #startbtn, #againbtn, #changebtn {
     display: inline-block; cursor: pointer; margin-top: 18px;
@@ -138,12 +149,17 @@
   body.cockpit-view #reticle { opacity: 0.9; }
   body.cockpit-view #reticle .pip { opacity: 0; }
 
-  #lock {
+  #lock, #locks .tk {
     position: absolute; left: 0; top: 0; width: 54px; height: 54px;
     opacity: 0; transform: translate(-50%, -50%);
     filter: drop-shadow(0 1px 1px rgba(8,10,14,0.9));
   }
-  #lock path { fill: none; stroke: var(--red); stroke-width: 1.4; }
+  #lock path { fill: none; stroke: var(--red); stroke-width: 1.5; }
+  #locks { position: absolute; inset: 0; }
+  #locks .tk path { fill: none; stroke: #ffb27e; stroke-width: 1.15; }
+  #locks .tk.ally path { stroke: #8fc9ff; stroke-width: 1.0; }
+  #locks .tk.focus path { stroke: var(--red); stroke-width: 1.5; }
+  #locks .tk .hb { fill: none; stroke: rgba(8,10,14,0.65); stroke-width: 3; }
   #lead {
     position: absolute; left: 0; top: 0; width: 9px; height: 9px;
     border: 1.5px solid var(--amber); border-radius: 50%;
@@ -208,6 +224,31 @@
   .grow { display: flex; justify-content: flex-end; gap: 8px; font-size: 10.5px; color: var(--dim); margin-top: 2px; letter-spacing: 0.1em; }
   .grow b { color: var(--hud); font-weight: 700; min-width: 4ch; }
   .grow.empty { opacity: 0.38; }
+
+  /* own-aircraft damage schematic: top-down silhouette, components colour
+     coded green/amber/red as they take hits */
+  #dmg {
+    position: absolute; right: 22px; bottom: 122px; width: 132px;
+    text-align: center; opacity: 0.9;
+  }
+  #dmg .dmg-h {
+    font-size: 9px; letter-spacing: 0.24em; color: var(--dim); margin-bottom: 2px;
+  }
+  #dmg svg { display: block; margin: 0 auto; overflow: visible; }
+  #dmg [data-comp] {
+    fill: rgba(231,236,242,0.16); stroke: rgba(231,236,242,0.5); stroke-width: 1;
+    transition: fill 0.15s, stroke 0.15s;
+  }
+  #dmg .prop { fill: rgba(231,236,242,0.28); stroke: none; }
+  #dmg [data-comp].s-light { fill: rgba(240,169,60,0.50); stroke: #f0a93c; }
+  #dmg [data-comp].s-heavy { fill: rgba(240,122,60,0.72); stroke: #ff9d4a; }
+  #dmg [data-comp].s-crit { fill: rgba(226,85,63,0.9); stroke: #ff9b82; }
+  #dmg-list {
+    font-size: 9px; letter-spacing: 0.1em; line-height: 1.5; margin-top: 1px;
+    min-height: 14px; color: var(--amber-hi);
+  }
+  #dmg-list .crit { color: var(--red); }
+  body.cockpit-view #dmg { bottom: 96px; opacity: 0.84; }
 
   #band {
     position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
@@ -301,6 +342,51 @@
     background: var(--ink); color: var(--dim); font-size: 13px; line-height: 2;
   }
 
+  /* ------------------------------------------------------- touch / phone */
+  #touch { position: absolute; inset: 0; pointer-events: none; }
+  #t-hint {
+    position: absolute; top: 78px; left: 50%; transform: translateX(-50%);
+    font-size: 10px; letter-spacing: 0.18em; color: var(--amber-hi);
+    white-space: nowrap; padding: 5px 12px; background: rgba(11,13,17,0.5);
+    border: 1px solid rgba(233,228,211,0.22); border-radius: 2px;
+    text-shadow: 0 1px 2px rgba(8,10,14,0.95);
+  }
+  #tbtns {
+    position: absolute; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto;
+  }
+  #tbtns button {
+    pointer-events: auto; cursor: pointer; min-height: 42px; padding: 0 13px;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--paper);
+    background: rgba(11,13,17,0.58); border: 1px solid rgba(233,228,211,0.38);
+    border-radius: 4px; text-shadow: 0 1px 2px rgba(8,10,14,0.9);
+    touch-action: none;
+  }
+  #tbtns button:active { background: rgba(240,169,60,0.32); border-color: var(--amber); color: var(--amber-hi); }
+  #tbtns button.on { border-color: var(--amber); color: var(--amber-hi); background: rgba(240,169,60,0.2); }
+  #tb-gyro { min-width: 84px; }
+  body:not(.touch) #touch { display: none; }
+  body.touch #touch { display: none; }
+  body.touch.flying #touch { display: block; }
+  body.touch #keyhint { display: none; }
+  body.touch #dmg { right: calc(10px + env(safe-area-inset-right, 0px)); bottom: 138px; width: 96px; opacity: 0.82; }
+  body.touch #dmg .dmg-h { font-size: 8px; }
+  body.touch #dmg svg { width: 96px; height: 77px; }
+  body.touch #dmg-list { font-size: 8px; }
+  body.touch #stack-l { left: calc(10px + env(safe-area-inset-left, 0px)); top: 58px; bottom: auto; font-size: 10px; }
+  body.touch #stack-r { right: calc(10px + env(safe-area-inset-right, 0px)); top: 112px; bottom: auto; font-size: 10px; }
+  body.touch .hrow { margin: 3px 0; gap: 5px; }
+  body.touch .bar { width: 54px; height: 6px; }
+  body.touch #teams { top: calc(10px + env(safe-area-inset-top, 0px)); left: calc(10px + env(safe-area-inset-left, 0px)); font-size: 9.5px; gap: 5px; }
+  body.touch #killfeed { top: 28px; right: calc(10px + env(safe-area-inset-right, 0px)); font-size: 9px; line-height: 1.45; }
+  body.touch #band { top: calc(8px + env(safe-area-inset-top, 0px)); }
+  body.touch #band .who { font-size: 11px; letter-spacing: 0.12em; }
+  body.touch #band .sub { font-size: 9.5px; margin-top: 2px; }
+  body.touch #warn { font-size: 14px; top: 60%; }
+  body.touch #paused { pointer-events: auto; }
+  body.touch.cockpit-view #stack-l, body.touch.cockpit-view #stack-r { opacity: 0.55; }
+  body.touch.cockpit-view #dmg { bottom: 112px; }
+
   @media (max-height: 700px) {
     .bpanel { padding-top: 14px; padding-bottom: 14px; }
     .bpanel h1 { font-size: 27px; margin: 4px 0 8px; }
@@ -308,6 +394,306 @@
     .card { padding: 5px 9px 6px; }
     .krow, .gline { margin: 3px 0; }
     #startbtn { margin-top: 10px; }
+  }
+  @media (max-width: 780px) {
+    .bpanel { width: 100%; padding: 14px 16px calc(16px + env(safe-area-inset-bottom, 0px)); background: rgba(11,13,17,0.9); }
+    .bpanel h1 { font-size: 26px; }
+    .keys .krow { font-size: 9.5px; }
+    .keys .krow .k { white-space: nowrap; }
+    .keys .krow .v { white-space: normal; text-align: right; }
+    #startbtn { margin-top: 12px; font-size: 14px; }
+    #endsheet .sheet { max-height: 100%; overflow-y: auto; padding-top: 16px; padding-bottom: 16px; }
+    #verdict { font-size: 27px; }
+    body.touch #stack-l { top: 52px; }
+    body.touch #stack-r { top: 104px; }
+    #tbtns button { padding: 0 9px; font-size: 10px; min-height: 40px; }
+  }
+  @media (max-height: 430px) {
+    body.touch #stack-l { top: 46px; }
+    body.touch #stack-r { top: 92px; }
+    body.touch #dmg { bottom: 104px; width: 84px; }
+    body.touch #dmg svg { width: 84px; height: 67px; }
+    body.touch #band { top: 4px; }
+    #t-hint { top: 60px; }
+  }
+
+  /* ------------------------------------------- touch briefing + HUD fit */
+  /* tap-friendly controls on every touch device */
+  body.touch .tab { min-height: 40px; padding: 0 2px; }
+  body.touch .mode { min-height: 40px; padding: 8px 10px; }
+  body.touch #enemy { min-height: 40px; padding: 8px 8px; font-size: 13px; }
+  body.touch #startbtn {
+    display: block; width: 100%; min-height: 46px; margin-top: 8px; padding: 0 10px;
+    font-size: 14px; letter-spacing: 0.18em; color: var(--ink);
+    background: var(--amber); border: 1px solid var(--amber-hi); border-radius: 3px;
+  }
+  body.touch #startbtn:hover, body.touch #startbtn:active { color: var(--ink); background: var(--amber-hi); }
+
+  /* portrait phone: keep the whole briefing on one screen while enlarging tap targets */
+  @media (orientation: portrait) and (max-width: 780px) {
+    body.touch .bpanel { padding-top: 10px; padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+    body.touch .bpanel h1 { font-size: 24px; margin: 2px 0 5px; }
+    body.touch .bpanel .rule { display: none; }
+    body.touch .bpanel .lbl { margin: 7px 0 2px; }
+    body.touch .bpanel .cards { margin-top: 5px; }
+    body.touch .bpanel .card { padding: 5px 9px; gap: 2px; }
+    body.touch .bpanel .cname { font-size: 13px; }
+    body.touch .bpanel .cmeta { font-size: 8.5px; letter-spacing: 0.08em; }
+    body.touch .bpanel .dhead { margin-top: 6px; }
+    body.touch .bpanel .dname { font-size: 16px; }
+    body.touch .bpanel .drole { margin-top: 1px; }
+    body.touch .bpanel .specs { margin-top: 3px; }
+    body.touch .bpanel .guns { margin-top: 4px; padding-top: 3px; }
+    body.touch .bpanel .specs .krow, body.touch .bpanel .guns .gline { font-size: 10.5px; margin: 1px 0; }
+    body.touch .bpanel .eline { font-size: 9.5px; line-height: 1.4; margin-top: 2px; }
+    body.touch .bpanel .keys .krow { font-size: 10px; margin: 2px 0; }
+    body.touch .tab { min-height: 44px; }
+    body.touch .mode { min-height: 44px; }
+    body.touch #enemy { min-height: 44px; }
+    body.touch #startbtn { min-height: 48px; margin-top: 8px; }
+  }
+
+  /* landscape touch: two independent columns (floats stack left, normal flow
+     stacks right) so the briefing never needs to scroll sideways */
+  @media (orientation: landscape) {
+    body.touch .bpanel {
+      width: min(680px, 94vw);
+      padding: 14px 18px calc(14px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+      background: rgba(11,13,17,0.93);
+    }
+    body.touch .bpanel > h1,
+    body.touch .bpanel > .lbl:has(+ #tabs),
+    body.touch .bpanel > #tabs,
+    body.touch .bpanel > #cards,
+    body.touch .bpanel > .dhead,
+    body.touch .bpanel > #d-specs,
+    body.touch .bpanel > #d-guns,
+    body.touch #briefing .bpanel > #mpbox { float: left; clear: left; width: calc(50% - 11px); margin-left: 0; }
+    body.touch .bpanel > .lbl:has(+ #modes),
+    body.touch .bpanel > #modes,
+    body.touch .bpanel > #mode-line,
+    body.touch .bpanel > .lbl:has(+ #enemy),
+    body.touch .bpanel > #enemy,
+    body.touch .bpanel > #e-line,
+    body.touch .bpanel > .lbl:has(+ .keys),
+    body.touch .bpanel > .keys,
+    body.touch .bpanel > #startbtn { width: calc(50% - 11px); margin-left: calc(50% + 11px); }
+    body.touch .bpanel > #enemy { display: block; }
+    body.touch .bpanel > .lbl:has(+ #tabs), body.touch .bpanel > .lbl:has(+ #modes) { margin-top: 0; }
+    body.touch #briefing .bpanel > #mpbox { margin-top: 6px; }
+  }
+
+  /* landscape phone: compact type so the two columns fit a 360-430px tall screen */
+  @media (orientation: landscape) and (max-height: 560px) {
+    body.touch .bpanel {
+      padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
+    }
+    body.touch .bpanel > .op, body.touch .bpanel > .rule { display: none; }
+    body.touch .bpanel > h1 { font-size: 21px; margin: 0 0 3px; letter-spacing: 0.16em; }
+    body.touch .bpanel > .lbl { font-size: 9px; margin: 4px 0 2px; letter-spacing: 0.18em; }
+    body.touch #briefing .bpanel > #mpbox { margin-top: 4px; }
+    body.touch .bpanel .tab { min-height: 34px; font-size: 10px; letter-spacing: 0.08em; }
+    body.touch .bpanel .cards { gap: 4px; margin-top: 4px; }
+    body.touch .bpanel .card { padding: 3px 7px 4px; gap: 1px; min-height: 36px; }
+    body.touch .bpanel .cname { font-size: 12px; letter-spacing: 0.05em; }
+    body.touch .bpanel .cmeta { font-size: 8px; letter-spacing: 0.08em; }
+    body.touch .bpanel .dhead { margin-top: 5px; }
+    body.touch .bpanel .dname { font-size: 14px; }
+    body.touch .bpanel .drole { font-size: 9px; margin-top: 1px; }
+    body.touch .bpanel .specs { margin-top: 3px; }
+    body.touch .bpanel .guns { margin-top: 3px; padding-top: 3px; }
+    body.touch .bpanel .specs .krow, body.touch .bpanel .guns .gline { font-size: 9.5px; margin: 1px 0; }
+    body.touch .bpanel .mode { min-height: 36px; padding: 5px 8px; font-size: 10px; letter-spacing: 0.1em; }
+    body.touch .bpanel .mode span { margin-left: 3px; }
+    body.touch .bpanel .eline { font-size: 8.5px; line-height: 1.3; margin-top: 2px; letter-spacing: 0.03em; }
+    body.touch .bpanel > #enemy { display: block; min-height: 38px; padding: 6px 8px; font-size: 12px; }
+    body.touch .bpanel .keys { margin-top: 0; }
+    body.touch .bpanel .keys .krow { font-size: 9px; line-height: 1.3; margin: 2px 0; letter-spacing: 0.05em; }
+    body.touch .bpanel .keys .krow .k { letter-spacing: 0.08em; }
+    body.touch .bpanel .keys .dots { margin: 0 6px; }
+    body.touch .bpanel > #startbtn { min-height: 44px; margin-top: 6px; font-size: 13px; letter-spacing: 0.14em; }
+  }
+
+  /* touch HUD: keep band, hint and readouts clear of each other */
+  @media (orientation: landscape) {
+    body.touch #band { top: 112px; }
+  }
+  @media (orientation: portrait) {
+    body.touch #band { top: 72px; }
+    body.touch #t-hint { top: 112px; }
+    body.touch #stack-l { top: 144px; }
+    body.touch #stack-r { top: 144px; }
+  }
+  @media (orientation: landscape) and (max-width: 620px) {
+    body.touch #t-hint { font-size: 9px; letter-spacing: 0.12em; padding: 4px 9px; }
+  }
+  @media (orientation: landscape) and (max-height: 355px) {
+    body.touch #stack-l { top: 44px; }
+    body.touch #stack-r { top: 80px; }
+    body.touch .hrow { margin: 1px 0; }
+    body.touch #t-hint { top: 56px; }
+    body.touch #band { top: 100px; }
+    body.touch #dmg { bottom: 88px; }
+    body.touch #dmg svg { width: 76px; height: 61px; }
+    body.touch.cockpit-view #stack-r { top: 80px; }
+    body.touch.cockpit-view #dmg { bottom: 88px; }
+  }
+
+  /* ------------------------------------------------ squadron room / respawn */
+  #mpbox { margin-top: 0; }
+  .mprow { display: flex; gap: 6px; align-items: stretch; }
+  #room-code {
+    flex: 1 1 110px; min-width: 0; width: 100%;
+    font: 700 11.5px var(--mono); letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--paper); background: rgba(233,228,211,0.06);
+    border: 1px solid rgba(233,228,211,0.24); padding: 7px 8px; outline: none;
+    user-select: text; -webkit-user-select: text; touch-action: auto; border-radius: 0;
+  }
+  #room-code::placeholder { color: rgba(233,228,211,0.42); font-weight: 400; letter-spacing: 0.08em; }
+  #room-code:focus { border-color: var(--amber); }
+  #mpjoin, #mpcopy, #pleave {
+    cursor: pointer; white-space: nowrap; outline: none; border-radius: 0;
+    font-weight: 700; font-size: 10.5px; letter-spacing: 0.13em; color: var(--amber);
+    background: rgba(233,228,211,0.05); border: 1px solid rgba(233,228,211,0.28); padding: 0 10px;
+  }
+  #mpjoin:hover, #mpcopy:hover, #pleave:hover { border-color: var(--amber); color: var(--amber-hi); }
+  #mpjoin:active, #mpcopy:active, #pleave:active { background: rgba(240,169,60,0.16); }
+  #pleave { flex: 0 0 auto; padding: 3px 9px; color: var(--dim); font-weight: 400; }
+  .mpfoot { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+  .mp-status { flex: 1 1 auto; min-width: 0; font-size: 9.5px; letter-spacing: 0.1em; line-height: 1.5; color: var(--dim); margin-top: 0; }
+  .mp-status.on { color: var(--amber-hi); }
+  .mp-status.err { color: #ff9a78; }
+  #teams .pilots { color: var(--amber-hi); letter-spacing: 0.16em; }
+  #teams .pilots::before { content: '\00b7 '; color: var(--dim); }
+  #respawn {
+    position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; text-align: center; gap: 9px;
+    background: rgba(8,10,14,0.42); color: var(--paper);
+    font-family: var(--mono); letter-spacing: 0.18em; pointer-events: auto;
+  }
+  #respawn .p1 { font-size: 26px; font-weight: 700; letter-spacing: 0.28em; color: var(--red); text-shadow: 0 2px 10px rgba(8,10,14,0.9); }
+  #respawn .p2 { font-size: 11px; color: var(--paper); text-shadow: 0 1px 4px rgba(8,10,14,0.95); }
+  #respawn .p2:empty { display: none; }
+  #respawn-btn {
+    cursor: pointer; margin-top: 8px; font-family: var(--mono); font-weight: 700; font-size: 12px;
+    letter-spacing: 0.2em; color: var(--amber); background: rgba(11,13,17,0.72);
+    border: 1px solid rgba(240,169,60,0.6); padding: 10px 16px; border-radius: 3px; outline: none;
+  }
+  #respawn-btn:hover { color: var(--amber-hi); border-color: var(--amber-hi); }
+  body.touch #respawn-btn { min-height: 44px; font-size: 13px; }
+  /* touch: bigger room controls */
+  body.touch #room-code { min-height: 40px; padding: 8px 9px; font-size: 12.5px; }
+  body.touch #mpjoin, body.touch #mpcopy { min-height: 40px; padding: 0 11px; }
+  body.touch #pleave { min-height: 34px; padding: 0 10px; }
+  @media (max-width: 780px) {
+    .mprow { flex-wrap: wrap; }
+    #room-code { flex: 1 1 100%; }
+    #mpjoin, #mpcopy { flex: 1 1 0; }
+  }
+  @media (orientation: landscape) and (max-height: 500px) {
+    body.touch #mpbox .lbl { font-size: 8.5px; margin: 5px 0 2px; letter-spacing: 0.16em; }
+    body.touch #mpbox .mprow { flex-wrap: nowrap; gap: 4px; }
+    body.touch #room-code { flex: 1 1 70px; min-height: 32px; padding: 4px 6px; font-size: 10.5px; letter-spacing: 0.1em; }
+    body.touch #mpjoin, body.touch #mpcopy { min-height: 32px; padding: 0 7px; font-size: 8.5px; letter-spacing: 0.08em; flex: 0 0 auto; }
+    body.touch #mpbox .mp-status { font-size: 8px; line-height: 1.3; letter-spacing: 0.04em; }
+    body.touch #mpbox .mpfoot { margin-top: 3px; gap: 5px; }
+    body.touch #pleave { min-height: 28px; padding: 0 8px; font-size: 8.5px; }
+  }
+  @media (orientation: portrait) and (max-width: 780px) {
+    body.touch #mpbox .lbl { margin: 7px 0 3px; }
+    /* room controls on one row so the portrait briefing still fits one screen */
+    body.touch .bpanel > #mpbox .mprow { flex-wrap: nowrap; gap: 4px; }
+    body.touch .bpanel #room-code { flex: 1 1 60px; min-width: 0; padding: 6px 7px; font-size: 11px; letter-spacing: 0.08em; }
+    body.touch .bpanel #mpjoin, body.touch .bpanel #mpcopy, body.touch .bpanel #pleave { flex: 0 0 auto; min-height: 40px; padding: 0 8px; font-size: 9px; letter-spacing: 0.06em; }
+    body.touch .bpanel > #mpbox .mpfoot { margin-top: 3px; gap: 6px; }
+    body.touch .bpanel > #mpbox .mp-status { font-size: 9px; line-height: 1.35; letter-spacing: 0.03em; }
+  }
+  @media (orientation: portrait) and (max-width: 370px) {
+    body.touch .bpanel > .op { display: none; }
+  }
+  /* landscape touch: the room box stacks at the bottom of the left column, in flow */
+  @media (orientation: landscape) {
+    body.touch #briefing .bpanel > #mpbox { float: left; clear: left; width: calc(50% - 11px); margin-left: 0; }
+    body.touch #briefing .bpanel > #mpbox .lbl { margin-top: 2px; }
+  }
+  @media (orientation: portrait) and (max-width: 370px) {
+    body.touch .bpanel h1 { font-size: 22px; margin: 0 0 4px; }
+    body.touch .bpanel .lbl { margin: 5px 0 2px; }
+    body.touch .bpanel .dhead { margin-top: 4px; }
+    body.touch .bpanel .keys .krow { margin: 1px 0; }
+  }
+  /* very short landscape phones (e.g. 568x320): drop the spec table */
+  @media (orientation: landscape) and (max-height: 345px) {
+    body.touch .bpanel > #d-specs, body.touch .bpanel > #mpbox .mp-status { display: none; }
+  }
+
+  /* desktop: compact vertical rhythm so the whole briefing — including the
+     squadron room block — fits one laptop screen (720-800 px tall) with the
+     TAKE OFF button in view, no scrolling needed */
+  body:not(.touch) .bpanel { width: min(540px, 56vw); padding: 15px 44px 10px 32px; }
+  body:not(.touch) .bpanel h1 { font-size: 29px; margin: 3px 0 8px; }
+  body:not(.touch) .rule { margin-bottom: 9px; }
+  body:not(.touch) .lbl { margin: 9px 0 4px; }
+  body:not(.touch) .tab { padding: 6px 2px 7px; }
+  body:not(.touch) .cards { margin-top: 6px; gap: 5px; }
+  body:not(.touch) .card { padding: 5px 9px 6px; gap: 2px; }
+  body:not(.touch) .cname { font-size: 13.5px; }
+  body:not(.touch) .dhead { margin-top: 8px; }
+  body:not(.touch) .dname { font-size: 15.5px; }
+  body:not(.touch) .drole { margin-top: 2px; }
+  body:not(.touch) .specs { margin-top: 5px; }
+  body:not(.touch) .krow, body:not(.touch) .gline { margin: 3px 0; }
+  body:not(.touch) .guns { margin-top: 5px; padding-top: 4px; }
+  body:not(.touch) #enemy { padding: 5px 8px; }
+  body:not(.touch) .eline { margin-top: 4px; line-height: 1.42; }
+  body:not(.touch) .mode { padding: 5px 9px; }
+  body:not(.touch) .keys .krow { margin: 2px 0; font-size: 10px; letter-spacing: 0.05em; }
+  body:not(.touch) .keys .v { letter-spacing: 0.05em; }
+  body:not(.touch) .keys .dots { margin: 0 7px; }
+  body:not(.touch) .mp-status { font-size: 9px; line-height: 1.45; }
+  body:not(.touch) .mpfoot { margin-top: 4px; }
+  body:not(.touch) #pleave { padding: 2px 8px; }
+  body:not(.touch) #startbtn { margin-top: 8px; padding: 4px 0; }
+  @media (max-height: 690px) {
+    body:not(.touch) .bpanel { padding-top: 11px; padding-bottom: 10px; }
+    body:not(.touch) .bpanel h1 { font-size: 25px; margin: 2px 0 6px; }
+    body:not(.touch) .rule { display: none; }
+    body:not(.touch) .lbl { margin: 6px 0 3px; }
+    body:not(.touch) .card { padding: 3px 8px 4px; }
+    body:not(.touch) .cname { font-size: 12.5px; }
+    body:not(.touch) .dhead { margin-top: 5px; }
+    body:not(.touch) .dname { font-size: 14px; }
+    body:not(.touch) .krow, body:not(.touch) .gline { margin: 2px 0; }
+    body:not(.touch) .keys .krow { margin: 1px 0; font-size: 9.5px; }
+    body:not(.touch) .eline { font-size: 9.5px; margin-top: 3px; line-height: 1.35; }
+    body:not(.touch) #enemy { padding: 4px 7px; font-size: 11px; }
+    body:not(.touch) .mode { padding: 4px 8px; }
+    body:not(.touch) .tab { padding: 5px 2px 6px; }
+    body:not(.touch) #mpbox .lbl { margin: 6px 0 3px; }
+    body:not(.touch) #room-code { padding: 5px 7px; }
+    body:not(.touch) .mpfoot { margin-top: 3px; }
+    body:not(.touch) #startbtn { margin-top: 7px; padding: 3px 0; }
+  }
+  @media (max-height: 700px) {
+    body:not(.touch) .bpanel { padding-top: 9px; padding-bottom: 8px; }
+    body:not(.touch) .op { display: none; }
+    body:not(.touch) .bpanel h1 { font-size: 22px; margin: 1px 0 5px; }
+    body:not(.touch) .lbl { margin: 5px 0 2px; font-size: 9px; }
+    body:not(.touch) .card { padding: 2px 7px 3px; }
+    body:not(.touch) .cname { font-size: 11.5px; }
+    body:not(.touch) .cmeta { font-size: 8.5px; }
+    body:not(.touch) .dhead { margin-top: 4px; }
+    body:not(.touch) .dname { font-size: 13px; }
+    body:not(.touch) .drole { font-size: 9px; }
+    body:not(.touch) .specs .krow, body:not(.touch) .guns .gline { margin: 1px 0; font-size: 10px; }
+    body:not(.touch) .keys .krow { margin: 1px 0; font-size: 9px; letter-spacing: 0.02em; }
+    body:not(.touch) .eline { font-size: 9px; }
+    body:not(.touch) #enemy { padding: 3px 7px; font-size: 10.5px; }
+    body:not(.touch) .mode { padding: 3px 8px; font-size: 10px; }
+    body:not(.touch) .tab { padding: 4px 2px 5px; font-size: 10px; }
+    body:not(.touch) #room-code { padding: 4px 6px; font-size: 10.5px; }
+    body:not(.touch) #mpjoin, body:not(.touch) #mpcopy, body:not(.touch) #pleave { font-size: 9.5px; padding: 3px 7px; }
+    body:not(.touch) #startbtn { margin-top: 5px; padding: 2px 0; font-size: 12.5px; }
   }
 </style>
 </head>
@@ -334,14 +720,30 @@
     <div class="lbl">OPPOSITION</div>
     <select id="enemy" aria-label="Opposing aircraft"></select>
     <div id="e-line" class="eline"></div>
+    <div id="mpbox">
+      <div class="lbl">SQUADRON / ROOM CODE</div>
+      <div class="mprow">
+        <input id="room-code" type="text" maxlength="12" placeholder="ROOM CODE &mdash; BLANK = SOLO" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Squadron room code">
+        <button id="mpjoin" type="button">JOIN</button>
+        <button id="mpcopy" type="button">COPY INVITE LINK</button>
+      </div>
+      <div class="mpfoot">
+        <div id="mp-status" class="mp-status" role="status" aria-live="polite">SOLO SORTIE &middot; ENTER A ROOM CODE TO FLY AGAINST FRIENDS</div>
+        <button id="pleave" type="button" class="hidden">LEAVE ROOM</button>
+      </div>
+    </div>
     <div class="lbl">CONTROLS</div>
     <div class="keys">
-      <div class="krow"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; SIGHT CONVERGES ON THE CIRCLE &middot; CENTRE FLIES LEVEL</span></div>
-      <div class="krow"><span class="k">KEYS</span><span class="dots"></span><span class="v">W S PITCH &middot; A D ROLL OVER</span></div>
-      <div class="krow"><span class="k">RECENTER</span><span class="dots"></span><span class="v">R / RIGHT MOUSE</span></div>
-      <div class="krow"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL</span></div>
-      <div class="krow"><span class="k">GUNS</span><span class="dots"></span><span class="v">SPACE / LEFT MOUSE</span></div>
-      <div class="krow"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M</span></div>
+      <div class="krow desk-only"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; SIGHT CONVERGES ON THE CIRCLE</span></div>
+      <div class="krow desk-only"><span class="k">KEYS</span><span class="dots"></span><span class="v">W S PITCH &middot; A D ROLL OVER</span></div>
+      <div class="krow desk-only"><span class="k">ZOOM</span><span class="dots"></span><span class="v">HOLD RIGHT MOUSE</span></div>
+      <div class="krow desk-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL</span></div>
+      <div class="krow desk-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">SPACE / LEFT MOUSE</span></div>
+      <div class="krow desk-only"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M</span></div>
+      <div class="krow touch-only"><span class="k">STEER</span><span class="dots"></span><span class="v">TILT YOUR PHONE LIKE A YOKE (GYRO) &middot; DRAG IF NO GYRO</span></div>
+      <div class="krow touch-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">HOLD YOUR FINGER ON THE SCREEN</span></div>
+      <div class="krow touch-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">THR &minus; / THR + BUTTONS</span></div>
+      <div class="krow touch-only"><span class="k">VIEW &middot; ZOOM &middot; PAUSE</span><span class="dots"></span><span class="v">BUTTONS BELOW &middot; GYRO RE-CENTRES</span></div>
     </div>
     <button id="startbtn" type="button">[ ENTER ]&nbsp; TAKE OFF</button>
   </div>
@@ -360,6 +762,7 @@
   <svg id="lock" width="54" height="54" viewBox="-27 -27 54 54">
     <path d="M-20 -12 v-8 h8 M20 -12 v-8 h-8 M-20 12 v8 h8 M20 12 v8 h-8"></path>
   </svg>
+  <div id="locks"></div>
   <div id="lead"></div>
 
   <div id="stack-l">
@@ -376,6 +779,28 @@
     <div id="gunrows"></div>
   </div>
 
+  <div id="dmg" aria-label="Aircraft damage">
+    <div class="dmg-h">AIRFRAME</div>
+    <svg viewBox="0 0 132 106" width="132" height="106">
+      <path data-comp="tail" d="M56 84 L37 86 L35 93 L56 93 Z M76 84 L95 86 L97 93 L76 93 Z"/>
+      <rect data-comp="tail" x="64.4" y="85" width="3.2" height="18"/>
+      <path data-comp="wingL" d="M58 50 L12 48 L5 54 L9 62 L58 63 Z"/>
+      <path data-comp="wingR" d="M74 50 L120 48 L127 54 L123 62 L74 63 Z"/>
+      <path data-comp="hull" d="M59 30 h14 l3 29 l-4 30 h-12 l-4 -30 z"/>
+      <path data-comp="engine" d="M61 9 h10 l1 10 h-12 z"/>
+      <rect class="prop" x="38" y="4" width="56" height="3" rx="1.5"/>
+      <rect data-comp="oil" x="58" y="21" width="7" height="6"/>
+      <rect data-comp="coolant" x="67" y="21" width="7" height="6"/>
+      <circle data-comp="pilot" cx="66" cy="39" r="5.6"/>
+      <rect data-comp="fuel" x="60.5" y="59" width="11" height="12" rx="2.5"/>
+      <rect data-comp="guns" x="15" y="41" width="5" height="12"/>
+      <rect data-comp="guns" x="112" y="41" width="5" height="12"/>
+      <rect data-comp="guns" x="31" y="43" width="4" height="10"/>
+      <rect data-comp="guns" x="97" y="43" width="4" height="10"/>
+    </svg>
+    <div id="dmg-list"></div>
+  </div>
+
   <div id="band">
     <span class="who" id="bandwho"></span>
     <div class="sub" id="bandsub"></div>
@@ -385,17 +810,29 @@
     <span class="ally" id="teamA"></span>
     <span class="sep">/</span>
     <span class="enemy" id="teamE"></span>
+    <span class="pilots hidden" id="pilots"></span>
   </div>
   <div id="killfeed"></div>
 
   <div id="warn"></div>
   <div id="arrow"></div>
   <div id="vig"></div>
-  <div id="keyhint">R / RIGHT MOUSE &mdash; RECENTER &middot; C &mdash; COCKPIT &middot; P &mdash; PAUSE</div>
+  <div id="keyhint">HOLD RIGHT MOUSE &mdash; ZOOM &middot; C &mdash; COCKPIT &middot; P &mdash; PAUSE</div>
   <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
   <div id="paused" class="hidden">
     <div class="p1">PAUSED</div>
-    <div class="p2"><b>CLICK</b> OR <b>P</b> TO RESUME &middot; <b>R</b> RECENTERS THE STICK</div>
+    <div class="p2"><b>CLICK</b> OR <b>P</b> TO RESUME &middot; <b>RIGHT MOUSE</b> ZOOMS</div>
+  </div>
+  <div id="touch">
+    <div id="t-hint" class="hidden">TILT PHONE TO STEER &middot; HOLD SCREEN TO FIRE</div>
+    <div id="tbtns">
+      <button id="tb-gyro" type="button">GYRO</button>
+      <button id="tb-thr-dn" type="button">THR &minus;</button>
+      <button id="tb-thr-up" type="button">THR +</button>
+      <button id="tb-zoom" type="button">ZOOM</button>
+      <button id="tb-view" type="button">VIEW</button>
+      <button id="tb-pause" type="button">II</button>
+    </div>
   </div>
 </div>
 
@@ -416,6 +853,13 @@
       <button id="changebtn" type="button">[ B ]&nbsp; CHANGE AIRCRAFT</button>
     </div>
   </div>
+</div>
+
+<div id="respawn" class="hidden">
+  <div class="p1">SHOT DOWN</div>
+  <div class="p2" id="respawn-why"></div>
+  <div class="p2" id="respawn-in"></div>
+  <button id="respawn-btn" type="button">[ ENTER ]&nbsp; RESPAWN NOW</button>
 </div>
 
 <div id="fatal">WebGL is unavailable on this device.<br>Try updating your browser or enabling hardware acceleration.</div>
