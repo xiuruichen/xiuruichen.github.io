@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iron Skies - 1944</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231b2f4b'/%3E%3Cpath d='M16 7l2.2 6.2h6.5l-5.3 3.8 2 6.2-5.4-3.9-5.4 3.9 2-6.2-5.3-3.8h6.5z' fill='%23e9e4d3'/%3E%3C/svg%3E">
+<style>
+  :root {
+    --ink: #101216;
+    --paper: #e9e4d3;
+    --hud: #e7ecf2;
+    --amber: #f0a93c;
+    --amber-hi: #ffd58c;
+    --red: #e2553f;
+    --dim: rgba(233, 228, 211, 0.58);
+    --line: rgba(233, 228, 211, 0.28);
+    --mono: "Cascadia Mono", Consolas, "Courier New", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; overflow: hidden; background: var(--ink); }
+  body {
+    font-family: var(--mono);
+    color: var(--paper);
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #app { position: fixed; inset: 0; }
+  #app canvas { display: block; }
+  .hidden { display: none !important; }
+  body.locked { cursor: none; }
+  button { font-family: var(--mono); }
+
+  /* ---------------------------------------------------------- briefing */
+  #briefing { position: absolute; inset: 0; display: flex; }
+  .bpanel {
+    width: min(490px, 52vw);
+    height: 100%;
+    overflow-y: auto;
+    padding: 24px 60px 24px 34px;
+    background: linear-gradient(90deg, rgba(11,13,17,0.95) 0%, rgba(11,13,17,0.9) 70%, rgba(11,13,17,0.72) 100%);
+    box-shadow: 40px 0 60px -30px rgba(5,6,9,0.55);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(233,228,211,0.25) transparent;
+  }
+  .op { font-size: 10px; letter-spacing: 0.22em; color: var(--dim); }
+  .bpanel h1 {
+    font-size: 34px; font-weight: 700; letter-spacing: 0.2em;
+    color: var(--paper); margin: 6px 0 10px; white-space: nowrap;
+  }
+  .rule { height: 1px; background: var(--line); margin: 0 0 14px; }
+  .lbl { font-size: 10px; letter-spacing: 0.24em; color: var(--dim); margin: 14px 0 6px; }
+
+  .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+  .tab {
+    flex: 1; background: none; border: none; cursor: pointer;
+    font-size: 11px; letter-spacing: 0.16em; padding: 7px 2px 8px;
+    color: var(--dim); border-bottom: 2px solid transparent; margin-bottom: -1px;
+    outline: none;
+  }
+  .tab:hover { color: var(--paper); }
+  .tab.on { color: var(--amber); border-bottom-color: var(--amber); font-weight: 700; }
+
+  .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+  .card {
+    text-align: left; cursor: pointer; background: rgba(233,228,211,0.035);
+    border: 1px solid rgba(233,228,211,0.16); padding: 7px 10px 8px; outline: none;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .card:hover { border-color: rgba(233,228,211,0.42); }
+  .card.on { border-color: var(--amber); background: rgba(240,169,60,0.1); }
+  .cname { font-size: 14px; font-weight: 700; letter-spacing: 0.08em; color: var(--paper); }
+  .card.on .cname { color: var(--amber-hi); }
+  .cmeta { font-size: 9.5px; letter-spacing: 0.14em; color: var(--dim); }
+
+  .dhead { margin-top: 12px; }
+  .dname { font-size: 17px; font-weight: 700; letter-spacing: 0.06em; color: var(--paper); }
+  .drole { font-size: 10px; letter-spacing: 0.16em; color: var(--dim); margin-top: 3px; }
+  .specs { margin-top: 8px; }
+
+  .krow, .gline { display: flex; align-items: baseline; font-size: 11.5px; margin: 5px 0; letter-spacing: 0.1em; }
+  .krow .k, .gline .gn { color: var(--paper); letter-spacing: 0.14em; }
+  .krow .dots, .gline .dots { flex: 1; border-bottom: 1px dotted rgba(233,228,211,0.25); margin: 0 9px; min-width: 10px; }
+  .krow .v { color: var(--dim); letter-spacing: 0.1em; white-space: nowrap; }
+  .guns { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(233,228,211,0.14); }
+  .gline .gn { color: var(--amber); }
+  .gline .gv { color: var(--dim); white-space: nowrap; }
+
+  #enemy {
+    width: 100%; font: 12px var(--mono); letter-spacing: 0.08em;
+    color: var(--paper); background: rgba(233,228,211,0.06);
+    border: 1px solid rgba(233,228,211,0.24); padding: 7px 8px; outline: none; cursor: pointer;
+  }
+  #enemy:focus { border-color: var(--amber); }
+  #enemy option, #enemy optgroup { background: #16191e; color: var(--paper); }
+  .eline { font-size: 10px; letter-spacing: 0.1em; color: var(--dim); margin-top: 5px; line-height: 1.5; }
+
+  .keys { margin-top: 2px; }
+  .keys .krow { margin: 3px 0; font-size: 10.5px; }
+  .keys .v { color: var(--dim); text-align: right; }
+
+  #startbtn, #againbtn, #changebtn {
+    display: inline-block; cursor: pointer; margin-top: 18px;
+    font-weight: 700; font-size: 13.5px; letter-spacing: 0.2em;
+    color: var(--amber); background: none; border: none; padding: 5px 0; outline: none;
+  }
+  #startbtn:hover, #againbtn:hover, #changebtn:hover { color: var(--amber-hi); }
+  #changebtn { margin-left: 22px; color: var(--dim); font-weight: 400; }
+  #changebtn:hover { color: var(--paper); }
+
+  /* -------------------------------------------------------------- HUD */
+  #hud {
+    position: absolute; inset: 0; pointer-events: none;
+    font-size: 12px; letter-spacing: 0.12em; color: var(--hud);
+    text-shadow: 0 1px 2px rgba(8,10,14,0.95), 0 0 6px rgba(8,10,14,0.8);
+  }
+  #reticle {
+    position: absolute; left: 50%; top: 50%;
+    transform: translate(-50%, -50%);
+    filter: drop-shadow(0 1px 1px rgba(8,10,14,0.9));
+    transition: opacity 0.12s;
+  }
+  #reticle .pip { stroke: var(--hud); stroke-linecap: round; }
+  #reticle .dot { fill: var(--amber); }
+  #reticle.warm .pip { stroke: var(--amber); }
+  #reticle.hot .pip { stroke: var(--red); }
+  #reticle.hot .dot { fill: var(--red); }
+  /* in the cockpit the reflector sight is the gun line: keep only the HUD dot */
+  body.cockpit-view #reticle { opacity: 0.9; }
+  body.cockpit-view #reticle .pip { opacity: 0; }
+
+  #lock {
+    position: absolute; left: 0; top: 0; width: 54px; height: 54px;
+    opacity: 0; transform: translate(-50%, -50%);
+    filter: drop-shadow(0 1px 1px rgba(8,10,14,0.9));
+  }
+  #lock path { fill: none; stroke: var(--red); stroke-width: 1.4; }
+  #lead {
+    position: absolute; left: 0; top: 0; width: 9px; height: 9px;
+    border: 1.5px solid var(--amber); border-radius: 50%;
+    opacity: 0; transform: translate(-50%, -50%);
+    filter: drop-shadow(0 1px 1px rgba(8,10,14,0.9));
+  }
+  #lead::after {
+    content: ''; position: absolute; left: 50%; top: 50%; width: 1.5px; height: 1.5px;
+    margin: -0.75px 0 0 -0.75px; background: var(--amber); border-radius: 50%;
+  }
+
+  /* Enlisted-style aim pointer: one plain white circle that the mouse moves
+     over the view. The nose / sight turns and converges onto it; holding it
+     off centre turns the aircraft at a rate set by the offset. */
+  #stickmark {
+    position: absolute; left: 50%; top: 50%; width: 26px; height: 26px;
+    margin: -13px 0 0 -13px; border-radius: 50%;
+    border: 2.5px solid rgba(255, 255, 255, 0.9);
+    background: rgba(255, 255, 255, 0.06);
+    box-shadow: 0 0 0 1px rgba(8,10,14,0.5), inset 0 0 0 1px rgba(8,10,14,0.35), 0 1px 4px rgba(0,0,0,0.5);
+    z-index: 2;
+  }
+  #stickmark.edge {
+    border-color: #ffffff;
+    background: rgba(255, 255, 255, 0.16);
+    box-shadow: 0 0 0 1px rgba(8,10,14,0.5), inset 0 0 0 1px rgba(8,10,14,0.35), 0 0 12px rgba(255,255,255,0.55);
+  }
+
+  #hitmark {
+    position: absolute; left: 50%; top: 50%; width: 0; height: 0;
+    opacity: 0; z-index: 3;
+    filter: drop-shadow(0 0 3px rgba(8,10,14,0.95));
+  }
+  #hitmark .hm {
+    position: absolute; left: -8px; top: -1.75px; width: 16px; height: 3.5px;
+    background: #fff6da; border-radius: 1px;
+  }
+  #hitmark .hm:nth-child(1) { transform: rotate(45deg) translateX(19px); }
+  #hitmark .hm:nth-child(2) { transform: rotate(135deg) translateX(19px); }
+  #hitmark .hm:nth-child(3) { transform: rotate(225deg) translateX(19px); }
+  #hitmark .hm:nth-child(4) { transform: rotate(315deg) translateX(19px); }
+  #hitmark.heavy .hm { background: var(--amber-hi); height: 4.5px; top: -2.25px; box-shadow: 0 0 6px rgba(240,169,60,0.9); }
+  #hitmark.kill .hm { background: var(--red); height: 5px; top: -2.5px; box-shadow: 0 0 9px rgba(226,85,63,0.95); }
+
+  #stack-l { position: absolute; left: 26px; bottom: 24px; text-align: left; transition: opacity 0.2s; }
+  #stack-r { position: absolute; right: 26px; bottom: 24px; text-align: right; transition: opacity 0.2s; }
+  /* in the cockpit the panel carries the instruments: keep only a light readout */
+  body.cockpit-view #stack-l, body.cockpit-view #stack-r { opacity: 0.62; }
+  body.cockpit-view #gunrows { display: none; }
+  body.cockpit-view #keyhint { opacity: 0.3 !important; }
+  body.cockpit-view #band { top: 12px; }
+  .hrow { margin: 6px 0; white-space: pre; display: flex; align-items: center; gap: 7px; }
+  #stack-r .hrow { justify-content: flex-end; }
+  .hrow .lab { color: var(--dim); }
+  .hrow .val { font-weight: 700; }
+  .hrow .val.sm { font-size: 11px; min-width: 4ch; text-align: right; }
+  .bar { display: inline-block; width: 84px; height: 7px; background: rgba(233,228,211,0.18); position: relative; box-shadow: 0 0 0 1px rgba(8,10,14,0.5); }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 50%; background: var(--hud); }
+  .bar i.low, .val.low, .bar i.hot, .val.hot { color: var(--red); }
+  .bar i.low, .bar i.hot { background: var(--red); }
+  #gunrows { margin-top: 4px; }
+  .grow { display: flex; justify-content: flex-end; gap: 8px; font-size: 10.5px; color: var(--dim); margin-top: 2px; letter-spacing: 0.1em; }
+  .grow b { color: var(--hud); font-weight: 700; min-width: 4ch; }
+  .grow.empty { opacity: 0.38; }
+
+  #band {
+    position: absolute; top: 20px; left: 50%; transform: translateX(-50%);
+    text-align: center; white-space: nowrap;
+  }
+  #band .who { color: var(--red); font-weight: 700; letter-spacing: 0.18em; }
+  #band .sub { color: var(--dim); font-size: 11px; margin-top: 5px; letter-spacing: 0.16em; min-height: 14px; }
+
+  #warn {
+    position: absolute; top: 63%; left: 50%; transform: translateX(-50%);
+    font-size: 17px; font-weight: 700; letter-spacing: 0.34em;
+    color: var(--amber); white-space: nowrap;
+  }
+  #warn.on { animation: blink 0.6s steps(2, jump-none) infinite; }
+  #warn.red { color: var(--red); }
+  @keyframes blink { 50% { opacity: 0.1; } }
+
+  #arrow {
+    position: absolute; width: 0; height: 0; opacity: 0; left: 0; top: 0;
+    border-left: 7px solid transparent; border-right: 7px solid transparent;
+    border-bottom: 13px solid var(--red);
+    filter: drop-shadow(0 1px 1px rgba(8,10,14,0.95));
+  }
+  #vig {
+    position: absolute; inset: 0; opacity: 0;
+    background: radial-gradient(ellipse at center, rgba(226,85,63,0) 42%, rgba(226,85,63,0.55) 100%);
+  }
+  #paused {
+    position: absolute; top: 46%; left: 50%; transform: translate(-50%, -50%);
+    text-align: center; white-space: nowrap; pointer-events: none;
+    padding: 16px 34px; background: rgba(11,13,17,0.72); border: 1px solid var(--line);
+  }
+  #paused .p1 { font-size: 17px; letter-spacing: 0.3em; color: var(--paper); font-weight: 700; }
+  #paused .p2 { font-size: 11px; letter-spacing: 0.2em; color: var(--dim); margin-top: 8px; }
+  #paused .p2 b { color: var(--amber); }
+  #hint {
+    position: absolute; bottom: 84px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; letter-spacing: 0.24em; color: var(--amber);
+    animation: blink 1.1s steps(2, jump-none) infinite;
+  }
+  #keyhint {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+    font-size: 10px; letter-spacing: 0.18em; color: var(--dim); white-space: nowrap;
+    transition: opacity 0.5s;
+  }
+
+  /* -------------------------------------------------------------- end */
+  #endsheet {
+    position: absolute; inset: 0;
+    background: rgba(11,13,17,0.8);
+    display: flex; align-items: center; justify-content: center;
+  }
+  #endsheet .sheet { max-width: 480px; width: 100%; padding: 0 24px; }
+  #verdict { font-size: 36px; font-weight: 700; letter-spacing: 0.22em; margin: 10px 0 4px; }
+  #verdict.good { color: var(--paper); }
+  #verdict.bad { color: var(--red); }
+  #why { font-size: 12px; color: var(--dim); margin-bottom: 6px; line-height: 1.7; letter-spacing: 0.08em; }
+  #matchup { font-size: 10.5px; color: rgba(233,228,211,0.42); letter-spacing: 0.16em; margin-bottom: 20px; }
+  .stat { display: flex; align-items: baseline; font-size: 12px; margin: 8px 0; letter-spacing: 0.08em; }
+  .stat .dots { flex: 1; border-bottom: 1px dotted rgba(233,228,211,0.25); margin: 0 10px; }
+  .stat .n { font-weight: 700; min-width: 5ch; text-align: right; }
+  #endsheet .btns { margin-top: 16px; }
+
+  #fatal {
+    position: absolute; inset: 0; display: none; z-index: 10;
+    align-items: center; justify-content: center; text-align: center;
+    background: var(--ink); color: var(--dim); font-size: 13px; line-height: 2;
+  }
+
+  @media (max-height: 700px) {
+    .bpanel { padding-top: 14px; padding-bottom: 14px; }
+    .bpanel h1 { font-size: 27px; margin: 4px 0 8px; }
+    .lbl { margin: 9px 0 4px; }
+    .card { padding: 5px 9px 6px; }
+    .krow, .gline { margin: 3px 0; }
+    #startbtn { margin-top: 10px; }
+  }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<div id="briefing">
+  <div class="bpanel">
+    <div class="op">DOVER SECTOR &middot; 05:40 &middot; 6 JUNE 1944</div>
+    <h1>IRON SKIES</h1>
+    <div class="rule"></div>
+    <div class="lbl">AIRFRAME</div>
+    <div id="tabs" class="tabs"></div>
+    <div id="cards" class="cards"></div>
+    <div class="dhead">
+      <div id="d-name" class="dname"></div>
+      <div id="d-role" class="drole"></div>
+    </div>
+    <div id="d-specs" class="specs"></div>
+    <div id="d-guns" class="guns"></div>
+    <div class="lbl">OPPOSITION</div>
+    <select id="enemy" aria-label="Opposing aircraft"></select>
+    <div id="e-line" class="eline"></div>
+    <div class="lbl">CONTROLS</div>
+    <div class="keys">
+      <div class="krow"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; SIGHT CONVERGES ON THE CIRCLE &middot; CENTRE FLIES LEVEL</span></div>
+      <div class="krow"><span class="k">KEYS</span><span class="dots"></span><span class="v">W S PITCH &middot; A D ROLL OVER</span></div>
+      <div class="krow"><span class="k">RECENTER</span><span class="dots"></span><span class="v">R / RIGHT MOUSE</span></div>
+      <div class="krow"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL</span></div>
+      <div class="krow"><span class="k">GUNS</span><span class="dots"></span><span class="v">SPACE / LEFT MOUSE</span></div>
+      <div class="krow"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M</span></div>
+    </div>
+    <button id="startbtn" type="button">[ ENTER ]&nbsp; TAKE OFF</button>
+  </div>
+</div>
+
+<div id="hud" class="hidden">
+  <svg id="reticle" width="76" height="76" viewBox="-38 -38 76 76">
+    <line class="pip" x1="0" y1="-18" x2="0" y2="-7" stroke-width="1.8"></line>
+    <line class="pip" x1="-18" y1="0" x2="-7" y2="0" stroke-width="1.8"></line>
+    <line class="pip" x1="18" y1="0" x2="7" y2="0" stroke-width="1.8"></line>
+    <line class="pip" x1="0" y1="7" x2="0" y2="18" stroke-width="1.8"></line>
+    <circle class="dot" r="1.8"></circle>
+  </svg>
+  <div id="stickmark"></div>
+  <div id="hitmark"><i class="hm"></i><i class="hm"></i><i class="hm"></i><i class="hm"></i></div>
+  <svg id="lock" width="54" height="54" viewBox="-27 -27 54 54">
+    <path d="M-20 -12 v-8 h8 M20 -12 v-8 h-8 M-20 12 v8 h8 M20 12 v8 h-8"></path>
+  </svg>
+  <div id="lead"></div>
+
+  <div id="stack-l">
+    <div class="hrow"><span class="lab">ALT </span><span class="val" id="alt">1400</span><span class="lab"> M</span></div>
+    <div class="hrow"><span class="lab">SPD </span><span class="val" id="spd">0</span><span class="lab"> KM/H</span></div>
+    <div class="hrow"><span class="lab">G   </span><span class="val" id="gload">1.0</span></div>
+    <div class="hrow"><span class="lab">THR </span><span class="bar"><i id="thrbar"></i></span><span class="val sm" id="thrpct">80%</span></div>
+  </div>
+
+  <div id="stack-r">
+    <div class="hrow"><span class="lab">HULL </span><span class="bar"><i id="hullbar"></i></span><span class="val sm" id="hullpct">100</span></div>
+    <div class="hrow"><span class="lab">HEAT </span><span class="bar"><i id="heatbar"></i></span><span class="val sm" id="heatpct">0</span></div>
+    <div class="hrow"><span class="lab">AMMO </span><span class="val" id="ammo">0</span></div>
+    <div id="gunrows"></div>
+  </div>
+
+  <div id="band">
+    <span class="who" id="bandwho"></span>
+    <div class="sub" id="bandsub"></div>
+  </div>
+
+  <div id="warn"></div>
+  <div id="arrow"></div>
+  <div id="vig"></div>
+  <div id="keyhint">R / RIGHT MOUSE &mdash; RECENTER &middot; C &mdash; COCKPIT &middot; P &mdash; PAUSE</div>
+  <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
+  <div id="paused" class="hidden">
+    <div class="p1">PAUSED</div>
+    <div class="p2"><b>CLICK</b> OR <b>P</b> TO RESUME &middot; <b>R</b> RECENTERS THE STICK</div>
+  </div>
+</div>
+
+<div id="endsheet" class="hidden">
+  <div class="sheet">
+    <div class="op">AFTER-ACTION REPORT</div>
+    <div id="verdict">VICTORY</div>
+    <div id="why"></div>
+    <div id="matchup"></div>
+    <div class="stat"><span>SORTIE TIME</span><span class="dots"></span><span class="n" id="st-time">0:00</span></div>
+    <div class="stat"><span>ROUNDS FIRED</span><span class="dots"></span><span class="n" id="st-rounds">0</span></div>
+    <div class="stat"><span>HITS</span><span class="dots"></span><span class="n" id="st-hits">0</span></div>
+    <div class="stat"><span>ACCURACY</span><span class="dots"></span><span class="n" id="st-acc">0%</span></div>
+    <div class="stat"><span>HITS TAKEN</span><span class="dots"></span><span class="n" id="st-taken">0</span></div>
+    <div class="btns">
+      <button id="againbtn" type="button">[ ENTER ]&nbsp; FLY AGAIN</button>
+      <button id="changebtn" type="button">[ B ]&nbsp; CHANGE AIRCRAFT</button>
+    </div>
+  </div>
+</div>
+
+<div id="fatal">WebGL is unavailable on this device.<br>Try updating your browser or enabling hardware acceleration.</div>
+
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/three.module.js" } }
+</script>
+<script type="module" src="./js/dogfight.js"></script>
+</body>
+</html>
