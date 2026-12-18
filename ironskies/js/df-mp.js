@@ -117,9 +117,13 @@ export function createNet(h) {
     },
   };
   let room = null, joinP = null, tickTimer = null;
-  // Telemetry runs off its own 25 ms timer so the 20 Hz state stream stays
-  // steady even when a heavy frame or a slow GPU momentarily drops the frame
-  // rate (rAF ticks call net.update too; the cadence guard dedupes them).
+  // Telemetry runs off an absolute 20 Hz schedule (nextSt). Both this timer
+  // and the rAF loop call net.update(); whichever reaches the schedule first
+  // sends, the other is a no-op. Using absolute targets instead of "50 ms
+  // after the last send" matters on frame-quantised pages (e.g. 30 fps → the
+  // timer only runs between 33 ms frames): every tick then alternates 1- and
+  // 2-frame gaps and still averages 20 Hz, instead of rounding up to two
+  // frames every time (which would cap the stream at 15 Hz).
   function startTick() {
     if (tickTimer) return;
     const loop = () => {
@@ -127,16 +131,14 @@ export function createNet(h) {
       if (!net.joined) return;
       const now = performance.now();
       net.update(now);
-      // drift-corrected: aim the next tick at lastSt + 50 ms and never cancel
-      // it out entirely, so a late timer does not cost a whole telemetry slot
-      const wait = Math.max(8, Math.min(50, 50 - (now - lastSt)));
+      const wait = Math.max(4, Math.min(60, nextSt - performance.now()));
       tickTimer = setTimeout(loop, wait);
     };
     tickTimer = setTimeout(loop, 25);
   }
   function stopTick() { if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; } }
   let actSt = null, actFr = null, actHi = null, actEv = null;
-  let lastSt = 0, lastFr = 0;
+  let lastSt = 0, lastFr = 0, nextSt = 0;
   const pendingFire = new Map();
   const STATE_HZ = 20, STATE_MS = 1000 / STATE_HZ;
 
@@ -230,7 +232,7 @@ export function createNet(h) {
         net.userId = String((self && self.userId) || '');
         net.label = peerLabel(net.selfId);
         net.joined = true; net.connecting = false; net.roomId = code; net.err = '';
-        lastSt = 0; lastFr = 0; pendingFire.clear();
+        lastSt = 0; lastFr = 0; nextSt = 0; pendingFire.clear();
         try {
           const have = r.getPeers ? r.getPeers() : {};
           for (const id of Object.keys(have || {})) addPeer(id);
@@ -276,6 +278,7 @@ export function createNet(h) {
     stopTick();
     net.joined = false; net.connecting = false; net.connectingCode = '';
     net.roomId = ''; net.err = '';
+    nextSt = 0; lastSt = 0; lastFr = 0;
     actSt = actFr = actHi = actEv = null;
     pendingFire.clear();
     const ids = [...net.peers.keys()];
@@ -287,7 +290,15 @@ export function createNet(h) {
 
   net.flushState = function flushState(now, force) {
     if (!net.joined || !actSt) return;
-    if (!force && now - lastSt < STATE_MS - 3) return;
+    if (force) {
+      nextSt = now + STATE_MS;
+    } else {
+      if (!nextSt) nextSt = now + STATE_MS;
+      if (now < nextSt - 1) return;
+      nextSt += STATE_MS;
+      // after a long stall (tab switch, GC pause) restart the cadence from now
+      if (nextSt < now) nextSt = now + STATE_MS;
+    }
     lastSt = now;
     let st = null;
     try { st = h.getState ? h.getState(now) : null; } catch (e) { console.error(e); }
