@@ -611,7 +611,7 @@ function writeSpark(pool, s) {
 function makePools(scene) {
   const Z = zeroMatrix();
   // --- smoke: one instanced mesh, per-instance opacity in aOpacity
-  const SMOKE_N = 110, smokes = [];
+  const SMOKE_N = 220, smokes = [];
   const smokeGeo = new THREE.IcosahedronGeometry(1, 1);
   const smokeOpacity = new THREE.InstancedBufferAttribute(new Float32Array(SMOKE_N), 1);
   smokeOpacity.setUsage(THREE.DynamicDrawUsage);
@@ -629,7 +629,7 @@ function makePools(scene) {
 
   // --- tracers: unit bar along -Z; each live round owns one instance matrix
   // (position + orientation + stretch) and one additive instance colour
-  const TRACER_N = 220, tracers = [];
+  const TRACER_N = 560, tracers = [];
   const tg = new THREE.BoxGeometry(1, 1, 1);
   tg.translate(0, 0, -0.5);
   const tracerInst = new THREE.InstancedMesh(tg, MAT.tracer, TRACER_N);
@@ -651,7 +651,7 @@ function makePools(scene) {
   scene.add(tracerInst);
 
   // --- impact sparks: one instanced mesh
-  const SPARK_N = 70, sparks = [];
+  const SPARK_N = 150, sparks = [];
   const sparkGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
   const sparkInst = new THREE.InstancedMesh(sparkGeo, MAT.flame, SPARK_N);
   sparkInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);

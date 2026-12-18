@@ -94,6 +94,15 @@
   #enemy:focus { border-color: var(--amber); }
   #enemy option, #enemy optgroup { background: #16191e; color: var(--paper); }
   .eline { font-size: 10px; letter-spacing: 0.1em; color: var(--dim); margin-top: 5px; line-height: 1.5; }
+  .modes { display: flex; gap: 6px; }
+  .mode {
+    flex: 1; cursor: pointer; text-align: left; padding: 7px 10px; outline: none;
+    font-size: 11px; font-weight: 700; letter-spacing: 0.16em; color: var(--dim);
+    background: rgba(233,228,211,0.04); border: 1px solid rgba(233,228,211,0.18);
+  }
+  .mode span { font-weight: 400; letter-spacing: 0.08em; margin-left: 6px; opacity: 0.8; }
+  .mode:hover { border-color: rgba(233,228,211,0.45); color: var(--paper); }
+  .mode.on { border-color: var(--amber); background: rgba(240,169,60,0.1); color: var(--amber-hi); }
 
   .keys { margin-top: 2px; }
   .keys .krow { margin: 3px 0; font-size: 10.5px; }
@@ -207,6 +216,30 @@
   #band .who { color: var(--red); font-weight: 700; letter-spacing: 0.18em; }
   #band .sub { color: var(--dim); font-size: 11px; margin-top: 5px; letter-spacing: 0.16em; min-height: 14px; }
 
+  #teams {
+    position: absolute; top: 18px; left: 26px; display: flex; gap: 9px; align-items: baseline;
+    font-size: 10.5px; letter-spacing: 0.15em; font-weight: 700;
+  }
+  #teams .tm { color: var(--dim); font-weight: 400; font-size: 9.5px; }
+  #teams .ally { color: #9fd4ff; }
+  #teams .ally.low { color: var(--amber); }
+  #teams .enemy { color: #ff9a78; }
+  #teams .sep { color: var(--dim); font-weight: 400; }
+  #killfeed {
+    position: absolute; top: 18px; right: 26px; text-align: right;
+    font-size: 10.5px; letter-spacing: 0.1em; line-height: 1.7;
+  }
+  #killfeed .kf.ally { color: #d3eaff; }
+  #killfeed .kf.enemy { color: #ffb09a; }
+  #killfeed .kf.info { color: var(--amber-hi); }
+  body.cockpit-view #teams { top: 38px; }
+  body.cockpit-view #killfeed { top: 38px; }
+  @media (max-width: 900px) {
+    #teams { top: 40px; left: 16px; font-size: 9.5px; gap: 6px; }
+    #killfeed { top: 60px; right: 16px; font-size: 9.5px; }
+    body.cockpit-view #teams, body.cockpit-view #killfeed { top: 38px; }
+  }
+
   #warn {
     position: absolute; top: 63%; left: 50%; transform: translateX(-50%);
     font-size: 17px; font-weight: 700; letter-spacing: 0.34em;
@@ -295,6 +328,9 @@
     </div>
     <div id="d-specs" class="specs"></div>
     <div id="d-guns" class="guns"></div>
+    <div class="lbl">SORTIE</div>
+    <div id="modes" class="modes"></div>
+    <div id="mode-line" class="eline"></div>
     <div class="lbl">OPPOSITION</div>
     <select id="enemy" aria-label="Opposing aircraft"></select>
     <div id="e-line" class="eline"></div>
@@ -344,6 +380,13 @@
     <span class="who" id="bandwho"></span>
     <div class="sub" id="bandsub"></div>
   </div>
+  <div id="teams">
+    <span class="tm" id="teamMode"></span>
+    <span class="ally" id="teamA"></span>
+    <span class="sep">/</span>
+    <span class="enemy" id="teamE"></span>
+  </div>
+  <div id="killfeed"></div>
 
   <div id="warn"></div>
   <div id="arrow"></div>
@@ -363,6 +406,7 @@
     <div id="why"></div>
     <div id="matchup"></div>
     <div class="stat"><span>SORTIE TIME</span><span class="dots"></span><span class="n" id="st-time">0:00</span></div>
+    <div class="stat"><span>KILLS</span><span class="dots"></span><span class="n" id="st-kills">0</span></div>
     <div class="stat"><span>ROUNDS FIRED</span><span class="dots"></span><span class="n" id="st-rounds">0</span></div>
     <div class="stat"><span>HITS</span><span class="dots"></span><span class="n" id="st-hits">0</span></div>
     <div class="stat"><span>ACCURACY</span><span class="dots"></span><span class="n" id="st-acc">0%</span></div>

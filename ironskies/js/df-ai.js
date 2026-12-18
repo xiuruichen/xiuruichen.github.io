@@ -475,8 +475,9 @@ export function createAI(THREE) {
       // current energy allows, so a slow pursuer dips its nose and accelerates
       // instead of hanging on the prop trying to match the bandit's altitude
       const distH = Math.hypot(rel.x, rel.z);
-      if (P.state !== 'attack' && P.state !== 'evade' && distH > 420 && sixDot > 0.15 &&
-          bot.pos.y > 650 && bot.pos.y < tgt.pos.y + 80) {
+      if ((P.state === 'engage' || P.state === 'attack') && sixDot > 0.15 &&
+          bot.pos.y > 650 && bot.pos.y < tgt.pos.y + 80 &&
+          (distH > 650 || (P.state === 'engage' && distH > 420))) {
         // energy chase: climb only as steeply as the speed can pay for.  Above
         // corner speed the excess buys altitude (a zoom that closes the height
         // gap); near corner speed the cap falls to the sustained climb, and
