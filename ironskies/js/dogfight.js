@@ -1,20 +1,20 @@
-import {weatherSystem} from './df-weather.js?v=seat3';
-import {breakup} from './df-breakup.js?v=seat3';
+import {weatherSystem} from './df-weather.js?v=alert4';
+import {breakup} from './df-breakup.js?v=alert4';
 /* Iron Skies | modern and classic air combat */
-import {createJetDeck,drawVisor} from './df-deck.js?v=seat3';
-import {receiver,damageMap} from './df-avionics.js?v=seat3';
+import {createJetDeck,drawVisor} from './df-deck.js?v=alert4';
+import {receiver,damageMap} from './df-avionics.js?v=alert4';
 import * as THREE from 'three';
 import {
   PLANES, PLANE_ORDER, NATIONS, NATION_ORDER, GUNS, MISSILES,
   planesOf, planesOfEra, nationHasEra, tuneFor, powerHp, jetSpeedKmh, opponentOrder,
-} from './df-data.js?v=seat3';
-import { createFlight } from './df-flight.js?v=seat3';
+} from './df-data.js?v=alert4';
+import { createFlight } from './df-flight.js?v=alert4';
 import { createModels } from './df-models.js';
-import { createJetModels } from './df-jetmodels.js?v=seat3';
-import { createWorldKit } from './df-world.js?v=seat3';
-import { createCockpit } from './df-cockpit.js?v=seat3';
+import { createJetModels } from './df-jetmodels.js?v=alert4';
+import { createWorldKit } from './df-world.js?v=alert4';
+import { createCockpit } from './df-cockpit.js?v=alert4';
 import { createAI } from './df-ai.js';
-import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=seat3';
+import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=alert4';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -3043,7 +3043,7 @@ function updateFly(dt) {
       SFX.flyby(_tmpB.subVectors(m.pos,player.pos).dot(_camRight)>0?.8:-.8,1,true);
     }
   }
-  if (player.stalled && game.time - game.lastStall > 1.7) {
+  if (player.stalled && !player.tune.jet && game.time - game.lastStall > 1.7) {
     game.lastStall = game.time;
     SFX.stall();
   }
@@ -4442,9 +4442,9 @@ function updateHUD() {
   if (warn !== game.lastWarnText) {
     game.lastWarnText = warn;
     setText(el.warn, warn);
-    if (warn === 'PULL UP' || warn === 'STALL') { game.lastWarn = game.time; SFX.warn(); }
-  } else if ((warn === 'PULL UP' || warn === 'STALL') && game.time - game.lastWarn > 1.5) {
-    game.lastWarn = game.time; SFX.warn();
+    if (warn === 'PULL UP' || warn === 'STALL') { game.lastWarn = game.time; SFX.warn(warn); }
+  } else if ((warn === 'PULL UP' || warn === 'STALL') && game.time - game.lastWarn > (warn==='PULL UP'?.69:.83)) {
+    game.lastWarn = game.time; SFX.warn(warn);
   }
   setCls(el.warn, 'on', !!warn);
   setCls(el.warn, 'red', red);

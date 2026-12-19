@@ -276,7 +276,30 @@ const SFX = (() => {
 
   function ding() { blip(1320, 0.08, 'sine', 0.13); }
   // flight warning (pull up / stall): soft two-step rising tone
-  function warn() { blip(520, 0.1, 'triangle', 0.085, 130); }
+  // Short held sweeps with click-free edges. Pitch contour identifies the threat.
+  function siren(pan,notes){
+    if(!ctx||muted)return;
+    const t=ctx.currentTime;
+    let out=fxBus;
+    if(pan&&ctx.createStereoPanner){
+      out=ctx.createStereoPanner();out.pan.value=pan*.72;out.connect(fxBus);
+    }
+    for(const [lag,dur,lo,hi,vol,type='triangle'] of notes){
+      const o=ctx.createOscillator(),g=ctx.createGain(),a=t+lag,b=a+dur;
+      o.type=type;
+      o.frequency.setValueAtTime(lo,a);
+      o.frequency.exponentialRampToValueAtTime(hi,b-.008);
+      g.gain.setValueAtTime(0,a);
+      g.gain.linearRampToValueAtTime(vol,a+.004);
+      g.gain.linearRampToValueAtTime(vol*.8,b-.012);
+      g.gain.linearRampToValueAtTime(0,b);
+      o.connect(g).connect(out);o.start(a);o.stop(b+.002);
+    }
+  }
+  function warn(kind) {
+    if(kind==='STALL')siren(0,[[0,.19,430,245,.105,'sawtooth'],[.215,.18,385,220,.095,'sawtooth']]);
+    else siren(0,[[0,.155,480,1390,.18],[.174,.155,480,1390,.18],[.35,.18,480,1640,.18]]);
+  }
   // guns hot: gentle caution chime and a short vent of steam, never a harsh buzzer
   function hot() {
     if (!ctx || muted) return;
@@ -373,22 +396,12 @@ const SFX = (() => {
   function rwr(level,pan=0) {
     if (!ctx || muted) return;
     if(!level)return;
-    const t=ctx.currentTime;
-    const pulse=(lag,hz,duration,gain)=>{
-      const osc=ctx.createOscillator(),env=ctx.createGain(),start=t+lag;
-      osc.type=level>2?'triangle':'sine';osc.frequency.value=hz;
-      env.gain.setValueAtTime(.0001,start);
-      env.gain.exponentialRampToValueAtTime(gain,start+.006);
-      env.gain.exponentialRampToValueAtTime(.0001,start+duration);
-      osc.connect(env);
-      if(ctx.createStereoPanner){
-        const side=ctx.createStereoPanner();side.pan.value=pan*.8;env.connect(side).connect(fxBus);
-      }else env.connect(fxBus);
-      osc.start(start);osc.stop(start+duration+.01);
-    };
-    if(level===1)pulse(0,740,.085,.055);
-    else if(level===2){pulse(0,990,.145,.10);pulse(.155,990,.145,.1);}
-    else {pulse(0,1450,.15,.17);pulse(.12,level===4?2080:1120,.14,.16);}
+    if(level===1)return siren(pan,[[0,.06,740,740,.029,'sine']]);
+    if(level===2)return siren(pan,[[0,.072,855,1080,.072],[.098,.071,1140,920,.072]]);
+    if(level===3)return siren(pan,[[0,.093,890,1660,.144],[.106,.09,1660,890,.14],[.21,.105,920,1800,.15]]);
+    // Close missile: accelerated high-low warble with a raspy lower carrier.
+    siren(pan,[[0,.058,1120,1960,.16],[.059,.055,1960,1060,.158],
+      [.115,.054,1060,2080,.17],[.17,.052,2080,1050,.15],[0,.222,525,760,.052,'sawtooth']]);
   }
   function atmos(type,k) {
     if(!ctx||muted||k<=0)return;

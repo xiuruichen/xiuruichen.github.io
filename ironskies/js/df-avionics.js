@@ -89,7 +89,7 @@ export function receiver(player,foes,missiles,game,mp,SFX,dt){
   game.rwrLevel=priority;
   game.rwrT-=dt;
   if(priority && (priority>game.lastSignal||game.rwrT<=0)){
-    SFX.rwr(priority,Math.sin(bearing));game.rwrT=[0,3.6,1.05,.57,.29][priority];
+    SFX.rwr(priority,Math.sin(bearing));game.rwrT=[0,3.6,1.05,.46,.265][priority];
   }
   game.lastSignal=priority;
   if(paint){
