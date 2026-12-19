@@ -104,12 +104,29 @@ export function createFlight(THREE) {
     attitudeOf(p);
   }
 
+  // Thrust available along the nose. Props: power / V capped by static thrust.
+  // Jets: near-constant dry thrust with a spooling afterburner stage.
+  function thrustOf(p, T, V, thr) {
+    if (T.jet) {
+      const dry = T.staticThrust * (0.10 + 0.90 * Math.pow(clamp(thr, 0.02, 1.0), 1.15));
+      const ab = clamp(p.abFrac || 0, 0, 1);
+      const gain = ab * ((T.abMult || 1.7) - 1) * (0.55 + 0.45 * clamp(thr, 0, 1));
+      return dry * (1 + gain);
+    }
+    const P = T.power * (T.idlePower + (1 - T.idlePower) * Math.pow(clamp(thr, 0.01, 1.5), 1.2));
+    return Math.min(T.staticThrust, P / Math.max(30, V));
+  }
+
   function stepOnce(p, input, T, dt) {
     const F = T.fcs, m = T.mass, S = T.wingArea, b = T.span, c = T.chord, I = T.inertia;
 
-    // engine spool
+    // engine spool (+ afterburner light-up lag for jets)
     p.sThr += (input.thr - p.sThr) * (1 - Math.exp(-dt * T.thrRate));
     p.thr = p.sThr;
+    const abTarget = T.jet && input.burn ? 1 : 0;
+    p.abFrac = (p.abFrac || 0) + (abTarget - (p.abFrac || 0)) * (1 - Math.exp(-dt * (abTarget ? 2.6 : 4.0)));
+    if (!T.jet) p.abFrac = 0;
+    p.burn = abTarget > 0 && p.abFrac > 0.02;
 
     // ---------- air data ----------
     const V = Math.max(0.5, p.vel.length());
@@ -183,8 +200,7 @@ export function createFlight(THREE) {
     // toward the stall the pull is blended back to the sustainable value, so
     // a held turn settles into a steady level turn instead of bleeding energy
     // into the stall.
-    const Psh = T.power * (T.idlePower + (1 - T.idlePower) * Math.pow(clamp(p.thr, 0.01, 1.5), 1.2));
-    const thrNow = Math.min(T.staticThrust, Psh / Math.max(30, V));
+    const thrNow = thrustOf(p, T, V, p.thr);
     const kInd = 1 / (Math.PI * T.oswald * (b * b / S));
     const clSus = Math.sqrt(Math.max(0, (thrNow * 0.98 / Math.max(1, qS) - T.CD0) / kInd));
     const nSus = Math.min(0.92 * nAvail, Math.max(1.05, qS * clSus / (m * g0)));
@@ -444,9 +460,8 @@ export function createFlight(THREE) {
     _aeroBody.copy(_upProj).multiplyScalar(L)
       .addScaledVector(_vbDir, -D)
       .addScaledVector(_rightProj, Ys);
-    const Pthr = T.power * (T.idlePower + (1 - T.idlePower) * Math.pow(clamp(p.thr, 0.01, 1.5), 1.2));
-    const thrust = Math.min(T.staticThrust, Pthr / Math.max(30, V));
-    if (p.dbg) { p.dbg.T = thrust; p.dbg.thr = p.thr; p.dbg.vStall = vStall; p.dbg.lowSt = lowSt; }
+    const thrust = thrustOf(p, T, V, p.thr);
+    if (p.dbg) { p.dbg.T = thrust; p.dbg.thr = p.thr; p.dbg.vStall = vStall; p.dbg.lowSt = lowSt; p.dbg.ab = p.abFrac; }
     // thrust acts along the body centreline (-Z in body axes, as _aeroBody is)
     _forceBody.copy(_aeroBody);
     _forceBody.z -= thrust;
@@ -489,7 +504,7 @@ export function createFlight(THREE) {
   function newBody() {
     return {
       pos: new THREE.Vector3(), quat: new THREE.Quaternion(), vel: new THREE.Vector3(),
-      omega: new THREE.Vector3(), speed: 0, thr: 0.8, sThr: 0.8,
+      omega: new THREE.Vector3(), speed: 0, thr: 0.8, sThr: 0.8, burn: false, abFrac: 0,
       ctrl: { roll: 0, pitch: 0, yaw: 0 }, cmd: { roll: 0, pitch: 0, yaw: 0 },
       rates: { roll: 0, pitch: 0, yaw: 0 }, ff: { roll: 0, pitch: 0, yaw: 0 },
       alpha: 0, beta: 0, bank: 0, pitch: 0, hdg: 0, gamma: 0,

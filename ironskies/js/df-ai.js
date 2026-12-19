@@ -35,7 +35,7 @@ export function createAI(THREE) {
       extendHdg: 0, extendPhase: 0, extendElev: 0, extendStart: -9,
       fire: false, aligned: false, dist: 0, sixDot: 0, noseDot: 0, targetState: 'engage',
       attackMinT: 3, attackMaxT: 8, spoilT: 0, lastFireT: -9, passSide: 1, evadeChain: 0, ej: 0.7, onSolT: 0,
-      tAx: 0, tAy: 0, tAz: 0, tvx: 0, tvy: 0, tvz: 0, tvInit: false,
+      tAx: 0, tAy: 0, tAz: 0, tvx: 0, tvy: 0, tvz: 0, tvInit: false, burn: false,
       debugGoal: { x: 0, y: -1, z: 0 },
     };
   }
@@ -625,7 +625,13 @@ export function createAI(THREE) {
     P.velToGoal = Math.acos(clamp(bot.vel.clone().normalize().dot(goal), -1, 1));
     P.bankToGoal = wrapPi(Math.atan2(goal.x, -goal.z) - bot.hdg);
     P.goalElev = Math.asin(clamp(goal.y, -1, 1));
-    return { aimDir: P.aimSm, thr, fire: P.fire };
+    // jets light the afterburner when they need to run or close: extending,
+    // breaking off an evade, or chasing a bandit at long range (never while
+    // slow-turning on the back side of the power curve)
+    P.burn = !!(T.jet && bot.speed < T.topSpeed * (T.abMult || 1.7) * 0.94 &&
+      (P.state === 'extend' || (P.state === 'evade' && bot.speed > bot.vStall * 1.7) ||
+       ((P.state === 'engage' || P.state === 'attack') && sixDot > 0.2 && dist > 520 && bot.pos.y > 420)));
+    return { aimDir: P.aimSm, thr, fire: P.fire, burn: P.burn };
   }
 
   return { newPilot, think, openingSpawn, PATTERNS, OPENINGS };

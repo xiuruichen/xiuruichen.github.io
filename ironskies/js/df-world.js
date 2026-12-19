@@ -68,12 +68,13 @@ const SFX = (() => {
     if (master) master.gain.value = m ? 0 : 0.5;
   }
 
-  function engine(thr, spd) {
+  function engine(thr, spd, burn = 0) {
     if (!ctx || !engOsc) return;
     const t = ctx.currentTime;
-    engOsc.frequency.setTargetAtTime(48 + thr * 52 + spd * 0.02, t, 0.1);
-    engGain.gain.setTargetAtTime(0.035 + thr * 0.085, t, 0.15);
-    engFilter.frequency.setTargetAtTime(200 + thr * 340, t, 0.18);
+    const ab = clamp(burn || 0, 0, 1);
+    engOsc.frequency.setTargetAtTime(48 + thr * 52 + spd * 0.02 + ab * 34, t, 0.1);
+    engGain.gain.setTargetAtTime(0.035 + thr * 0.085 + ab * 0.05, t, 0.15);
+    engFilter.frequency.setTargetAtTime(200 + thr * 340 + ab * 620, t, 0.18);
     windGain.gain.setTargetAtTime(clamp(spd / 900, 0, 1) * 0.13, t, 0.3);
     windFilter.frequency.setTargetAtTime(280 + spd * 0.7, t, 0.3);
   }
@@ -242,8 +243,40 @@ const SFX = (() => {
     s.stop(t + 0.7);
   }
 
+  function missile() {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    noiseHit(t, 1.15, 'bandpass', 900, 240, 0.7, 0.34);
+    noiseHit(t, 0.5, 'highpass', 2600, 1400, 0.5, 0.14);
+    toneHit(t, 'sawtooth', 130, 46, 0.7, 0.16);
+  }
+  function flare() {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    noiseHit(t, 0.16, 'highpass', 3200, 1800, 0.6, 0.14);
+    blip(880, 0.07, 'square', 0.04, -420);
+  }
+  function lock(stage) {
+    if (!ctx || muted) return;
+    if (stage === 2) blip(1480, 0.11, 'sine', 0.09);
+    else if (stage === 1) blip(980, 0.055, 'square', 0.045);
+    else blip(620, 0.05, 'triangle', 0.03);
+  }
+  function rwr(level) {
+    if (!ctx || muted) return;
+    if (level >= 2) blip(1760, 0.06, 'square', 0.055, -120);
+    else if (level === 1) blip(1240, 0.05, 'square', 0.04);
+  }
+  function abKick() {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    noiseHit(t, 0.42, 'lowpass', 1300, 260, 0.7, 0.34);
+    toneHit(t, 'sawtooth', 70, 150, 0.36, 0.18);
+  }
+
   return {
     ensure, startBed, setMuted, engine, gunTick, botGun, ding, warn, hot, overheat, overheatTick, cool, hitTick, hit, stall, boom,
+    missile, flare, lock, rwr, abKick,
     get muted() { return muted; },
   };
 })();
@@ -426,8 +459,74 @@ function addShip(scene, ships, x, z, rot, len, kind) {
   ships.push({ group: grp, baseY: 9, phase: rnd(0, TAU) });
 }
 
-function buildWorld(scene) {
+const BASE_CLOUDS = [
+  [-2200, 2050, -5600, 1.15], [2400, 2150, -6900, 1.3], [-5400, 2400, -3000, 1.0],
+  [4300, 2250, -2100, 1.1], [400, 2650, -10800, 1.45], [-8200, 2450, 600, 1.25],
+  [8600, 2500, 1400, 1.25], [-3000, 2750, -14000, 1.6], [6800, 2800, -13000, 1.5],
+  [3000, 2550, 6500, 1.2], [-4300, 2500, 7600, 1.2], [9200, 2200, -8200, 1.25],
+  [-11000, 2600, -9000, 1.4],
+];
+const MAP_IDS = ['channel', 'fjord', 'desert'];
+const MAP_LIST = [
+  { id: 'channel', name: 'THE CHANNEL' },
+  { id: 'fjord', name: 'NORWEGIAN FJORDS' },
+  { id: 'desert', name: 'SUNSET GULF' },
+];
+const MAPS = {
+  channel: {
+    name: 'THE CHANNEL',
+    sky: { top: 0x3a6b9e, horizon: 0xd3dad8, sunDir: [0.45, 0.38, 0.8], sunCol: 0xffd9a6 },
+    sea: [0x27516f, 0x2d5c7e, 0x376a90, 0x214662],
+    terrain: { rock: 0x6b6a5e, grass: 0x56613f, sand: 0xa79a76, chalk: 0xd3ccb8 },
+    cliffs: { seed: 4406, count: 9, x0: -16800, step: 4200, z: 13300, w0: 4200, wv: 900, h0: 170, hv: 130, d0: 900, dv: 400, dir: 1 },
+    islands: [
+      { x: -2800, z: -8800, w: 3900, d: 2700, h: 220, lh: true },
+      { x: 4700, z: -5600, w: 2200, d: 1700, h: 130, fort: true },
+      { x: -6800, z: -2600, w: 2700, d: 2000, h: 160 },
+      { x: 8800, z: 1700, w: 3100, d: 2300, h: 190 },
+    ],
+    ships: [[1250, -4300, 0.35, 92, 'destroyer'], [-1000, -6100, -0.28, 78, 'cargo'], [2800, -8200, 0.85, 86, 'cargo'], [-3900, 1400, 2.3, 80, 'cargo']],
+    clouds: BASE_CLOUDS,
+  },
+  fjord: {
+    name: 'NORWEGIAN FJORDS',
+    sky: { top: 0x2f5878, horizon: 0xbfd3dd, sunDir: [-0.4, 0.3, 0.75], sunCol: 0xe8eef2 },
+    sea: [0x183a50, 0x1d465e, 0x25566f, 0x143144],
+    terrain: { rock: 0x5a636b, grass: 0x4a5c50, sand: 0x8b9498, chalk: 0xc4ced4 },
+    cliffs: { seed: 8123, count: 7, x0: -14000, step: 4600, z: -13500, w0: 5200, wv: 700, h0: 300, hv: 180, d0: 1300, dv: 420, dir: 1 },
+    islands: [
+      { x: -5200, z: -6200, w: 4600, d: 2800, h: 420, lh: true },
+      { x: 3800, z: -8000, w: 3400, d: 2400, h: 360, fort: true },
+      { x: -8800, z: 1800, w: 3600, d: 2600, h: 300 },
+      { x: 7200, z: 3600, w: 4200, d: 3000, h: 340 },
+    ],
+    ships: [[-1600, -3600, 0.6, 96, 'destroyer'], [1500, -5400, -0.5, 82, 'cargo'], [-4600, 900, 1.9, 84, 'cargo'], [3600, 5200, 2.6, 78, 'destroyer']],
+    clouds: BASE_CLOUDS.map(([x, y, z, s], i) => [x * 0.86 + (i % 2 ? 520 : -460), y + (i % 3) * 90, z * 0.92 - 800, s * 1.08]),
+  },
+  desert: {
+    name: 'SUNSET GULF',
+    sky: { top: 0x4a78a6, horizon: 0xe6d2ad, sunDir: [0.5, 0.5, 0.55], sunCol: 0xffe0b0 },
+    sea: [0x1f6f7e, 0x287e8c, 0x2f8e99, 0x1a5b69],
+    terrain: { rock: 0x9a7a55, grass: 0x8a8050, sand: 0xc7ae7e, chalk: 0xcbb58c },
+    cliffs: { seed: 5507, count: 8, x0: -15000, step: 4300, z: -14200, w0: 4600, wv: 800, h0: 150, hv: 110, d0: 1100, dv: 380, dir: -1 },
+    islands: [
+      { x: -5600, z: -4800, w: 4200, d: 3000, h: 180, lh: true },
+      { x: 5200, z: -6200, w: 3600, d: 2600, h: 150, fort: true },
+      { x: -1800, z: 2400, w: 3000, d: 2200, h: 140 },
+      { x: 8600, z: 2600, w: 3800, d: 2600, h: 210 },
+    ],
+    ships: [[2400, -3600, 0.2, 94, 'destroyer'], [-2400, -6800, 0.4, 80, 'cargo'], [4200, 4200, 2.0, 84, 'cargo'], [-6200, 2800, 1.2, 78, 'destroyer']],
+    clouds: BASE_CLOUDS.filter((_, i) => i % 2 === 0).map(([x, y, z, s], i) => [x * 0.9 + (i % 2 ? 900 : -700), y + 240, z * 0.9 + 900, s * 0.9]),
+  },
+};
+
+function buildWorld(scene, mapId) {
+  const MAP = MAPS[mapId] || MAPS.channel;
   const colliders = [];
+  MAT.rock.color.setHex(MAP.terrain.rock);
+  MAT.grass.color.setHex(MAP.terrain.grass);
+  MAT.sand.color.setHex(MAP.terrain.sand);
+  MAT.chalk.color.setHex(MAP.terrain.chalk);
 
   const sky = new THREE.Mesh(
     new THREE.SphereGeometry(30000, 24, 16),
@@ -436,10 +535,10 @@ function buildWorld(scene) {
       depthWrite: false,
       depthTest: false,
       uniforms: {
-        top: { value: new THREE.Color(0x3a6b9e) },
-        horizon: { value: new THREE.Color(0xd3dad8) },
-        sunDir: { value: new THREE.Vector3(0.45, 0.38, 0.8).normalize() },
-        sunCol: { value: new THREE.Color(0xffd9a6) },
+        top: { value: new THREE.Color(MAP.sky.top) },
+        horizon: { value: new THREE.Color(MAP.sky.horizon) },
+        sunDir: { value: new THREE.Vector3(...MAP.sky.sunDir).normalize() },
+        sunCol: { value: new THREE.Color(MAP.sky.sunCol) },
       },
       vertexShader: [
         '#include <common>',
@@ -485,8 +584,8 @@ function buildWorld(scene) {
   const seaFlat = seaGeo.toNonIndexed();
   const fp = seaFlat.attributes.position;
   const cols = new Float32Array(fp.count * 3);
-  const cA = new THREE.Color(0x27516f), cB = new THREE.Color(0x2d5c7e);
-  const cC = new THREE.Color(0x376a90), cD = new THREE.Color(0x214662);
+  const cA = new THREE.Color(MAP.sea[0]), cB = new THREE.Color(MAP.sea[1]);
+  const cC = new THREE.Color(MAP.sea[2]), cD = new THREE.Color(MAP.sea[3]);
   for (let i = 0; i < fp.count; i += 3) {
     const y = (fp.getY(i) + fp.getY(i + 1) + fp.getY(i + 2)) / 3;
     const cx = (fp.getX(i) + fp.getX(i + 1) + fp.getX(i + 2)) / 3;
@@ -507,35 +606,28 @@ function buildWorld(scene) {
   const staticRoot = new THREE.Group();
   staticRoot.name = 'static-scenery';
 
-  // chalk cliffs to the south, over the Channel
-  const cr = makeRng(4406);
-  for (let i = 0; i < 9; i++) {
-    const w = 4200 + cr() * 900, h = 170 + cr() * 130, d = 900 + cr() * 400;
-    const x = -16800 + i * 4200 + (cr() - 0.5) * 300;
-    const z = 13300 + cr() * 900 + (i % 2) * 350;
+  // chalk / fjord / sand cliffs along the map edge
+  const CL = MAP.cliffs;
+  const cr = makeRng(CL.seed);
+  for (let i = 0; i < CL.count; i++) {
+    const w = CL.w0 + cr() * CL.wv, h = CL.h0 + cr() * CL.hv, d = CL.d0 + cr() * CL.dv;
+    const x = CL.x0 + i * CL.step + (cr() - 0.5) * 300;
+    const z = CL.z + CL.dir * (cr() * 900 + (i % 2) * 350);
     staticRoot.add(box(w, h, d, MAT.chalk, x, h / 2 - 4, z));
-    staticRoot.add(box(w * 0.97, 22, d * 0.72, MAT.grass, x, h + 4, z - 60));
+    staticRoot.add(box(w * 0.97, 22, d * 0.72, MAT.grass, x, h + 4, z - CL.dir * 60));
     colliders.push({ x, z, hx: w / 2, hz: d / 2, top: h });
   }
 
   // islands to navigate by
-  addIsland(staticRoot, colliders, { x: -2800, z: -8800, w: 3900, d: 2700, h: 220, lh: true }, 3.1);
-  addIsland(staticRoot, colliders, { x: 4700, z: -5600, w: 2200, d: 1700, h: 130, fort: true }, 7.7);
-  addIsland(staticRoot, colliders, { x: -6800, z: -2600, w: 2700, d: 2000, h: 160 }, 11.3);
-  addIsland(staticRoot, colliders, { x: 8800, z: 1700, w: 3100, d: 2300, h: 190 }, 15.9);
+  const iseed = [3.1, 7.7, 11.3, 15.9];
+  MAP.islands.forEach((o, i) => addIsland(staticRoot, colliders, o, iseed[i]));
 
   mergeByMaterial(THREE, staticRoot);
   scene.add(staticRoot);
 
   // low-poly cumulus banks, drawn as one instanced mesh
   const puffGeo = new THREE.IcosahedronGeometry(1, 1);
-  const CLOUDS = [
-    [-2200, 2050, -5600, 1.15], [2400, 2150, -6900, 1.3], [-5400, 2400, -3000, 1.0],
-    [4300, 2250, -2100, 1.1], [400, 2650, -10800, 1.45], [-8200, 2450, 600, 1.25],
-    [8600, 2500, 1400, 1.25], [-3000, 2750, -14000, 1.6], [6800, 2800, -13000, 1.5],
-    [3000, 2550, 6500, 1.2], [-4300, 2500, 7600, 1.2], [9200, 2200, -8200, 1.25],
-    [-11000, 2600, -9000, 1.4],
-  ];
+  const CLOUDS = MAP.clouds;
   const clr = makeRng(1944);
   const _cp = new THREE.Vector3(), _cq = new THREE.Quaternion(), _ce = new THREE.Euler(), _cs = new THREE.Vector3();
   const cloudMats = [];
@@ -562,10 +654,7 @@ function buildWorld(scene) {
 
   // ships with wakes
   const ships = [];
-  addShip(scene, ships, 1250, -4300, 0.35, 92, 'destroyer');
-  addShip(scene, ships, -1000, -6100, -0.28, 78, 'cargo');
-  addShip(scene, ships, 2800, -8200, 0.85, 86, 'cargo');
-  addShip(scene, ships, -3900, 1400, 2.3, 80, 'cargo');
+  for (const [x, z, rot, len, kind] of MAP.ships) addShip(scene, ships, x, z, rot, len, kind);
 
   // barrage balloon and its tender
   const balloonGroup = new THREE.Group();
@@ -589,7 +678,7 @@ function buildWorld(scene) {
   mergeByMaterial(THREE, balloonGroup, { skip: [balloon] });
   scene.add(balloonGroup);
 
-  return { sky, sea, colliders, balloonGroup, balloon, ships, clouds, staticRoot };
+  return { sky, sea, colliders, balloonGroup, balloon, ships, clouds, staticRoot, mapId: MAPS[mapId] ? mapId : 'channel', mapName: MAP.name };
 }
 
 /* ======================================================= particle pools */
@@ -839,5 +928,5 @@ function updateSparks(pool, dt) {
 
 
 
-  return { SFX, MAT, box, buildWorld, makePools, emitSmoke, updateSmokes, burstSparks, updateSparks, spawnDebris, updateDebris };
+  return { SFX, MAT, box, buildWorld, makePools, emitSmoke, updateSmokes, burstSparks, updateSparks, spawnDebris, updateDebris, MAP_IDS, MAP_LIST };
 }

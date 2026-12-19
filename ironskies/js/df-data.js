@@ -4,13 +4,18 @@
  * loaded weights, wing areas, engine power, top speed, gun fit and ammunition. */
 
 export const NATIONS = {
-  us: { id: 'us', tab: 'USA', name: 'UNITED STATES', operator: 'USAAF', roundel: 'us' },
-  de: { id: 'de', tab: 'GERMANY', name: 'GERMANY', operator: 'LUFTWAFFE', roundel: 'de' },
-  uk: { id: 'uk', tab: 'RAF', name: 'UNITED KINGDOM', operator: 'ROYAL AIR FORCE', roundel: 'uk' },
-  su: { id: 'su', tab: 'USSR', name: 'SOVIET UNION', operator: 'RED AIR FORCE', roundel: 'su' },
-  jp: { id: 'jp', tab: 'JAPAN', name: 'JAPAN', operator: 'IMPERIAL FORCES', roundel: 'jp' },
+  us: { id: 'us', tab: 'USA', name: 'UNITED STATES', operator: 'USAAF', modernOperator: 'US AIR FORCE', roundel: 'us' },
+  de: { id: 'de', tab: 'GER', name: 'GERMANY', operator: 'LUFTWAFFE', modernOperator: 'LUFTWAFFE', roundel: 'de' },
+  uk: { id: 'uk', tab: 'UK', name: 'UNITED KINGDOM', operator: 'ROYAL AIR FORCE', modernOperator: 'ROYAL AIR FORCE', roundel: 'uk' },
+  su: { id: 'su', tab: 'RUS', name: 'RUSSIA', operator: 'RED AIR FORCE', modernOperator: 'RUSSIAN AIR FORCE', roundel: 'su' },
+  jp: { id: 'jp', tab: 'JPN', name: 'JAPAN', operator: 'IMPERIAL FORCES', modernOperator: 'JAPAN AIR SELF-DEFENSE FORCE', roundel: 'jp' },
+  fr: { id: 'fr', tab: 'FRA', name: 'FRANCE', operator: 'ARM\u00c9E DE L\'AIR', modernOperator: 'ARM\u00c9E DE L\'AIR', roundel: 'fr' },
+  cn: { id: 'cn', tab: 'CHN', name: 'CHINA', operator: 'PLAAF', modernOperator: 'PLA AIR FORCE', roundel: 'cn' },
+  se: { id: 'se', tab: 'SWE', name: 'SWEDEN', operator: 'SWEDISH AIR FORCE', modernOperator: 'SWEDISH AIR FORCE', roundel: 'se' },
+  // legacy aliases used by the classic briefing in previous builds
+  gb: { id: 'uk', tab: 'UK', name: 'UNITED KINGDOM', operator: 'ROYAL AIR FORCE', roundel: 'uk' },
 };
-export const NATION_ORDER = ['us', 'de', 'uk', 'su', 'jp'];
+export const NATION_ORDER = ['us', 'de', 'uk', 'su', 'jp', 'fr', 'cn', 'se'];
 
 /* ---------------------------------------------------------------- guns */
 // rpm = cyclic rate per barrel. dmg is expressed against airframe integrity
@@ -31,7 +36,50 @@ export const GUNS = {
   type97:    { name: '7.7 mm Type 97',    short: '7.7 mm Type 97',          cal: 7.7,  kind: 'mg',     rpm: 900, muzzle: 750, range: 1100, dmg: 0.27, spread: 0.0068, heat: 0.0012, kick: 0.015, sound: 'mg',    color: 0xfff3c4 },
   ho5:       { name: '20 mm Ho-5',        short: '20 mm Ho-5',              cal: 20.0, kind: 'cannon', rpm: 850, muzzle: 820, range: 1200, dmg: 2.70, spread: 0.0050, heat: 0.0062, kick: 0.12, sound: 'cannon', color: 0xffb347 },
   ho103:     { name: '12.7 mm Ho-103',    short: '12.7 mm Ho-103',          cal: 12.7, kind: 'mg',     rpm: 900, muzzle: 780, range: 1250, dmg: 0.95, spread: 0.0058, heat: 0.0025, kick: 0.035, sound: 'mg',    color: 0xffe08a },
+
+  // --- modern rotary / revolver cannon ------------------------------------
+  m61:       { name: '20 mm M61A2 Vulcan', short: '20 mm M61A2',            cal: 20.0, kind: 'cannon', rpm: 4200, muzzle: 1060, range: 1450, dmg: 5.50, spread: 0.0052, heat: 0.0010, kick: 0.035, sound: 'cannon', color: 0xffc45c },
+  gsh301:    { name: '30 mm GSh-30-1',     short: '30 mm GSh-30-1',         cal: 30.0, kind: 'cannon', rpm: 1500, muzzle: 880,  range: 1300, dmg: 19.0, spread: 0.0046, heat: 0.0080, kick: 0.24,  sound: 'heavy',  color: 0xff9a3c },
+  bk27:      { name: '27 mm Mauser BK-27', short: '27 mm BK-27',            cal: 27.0, kind: 'cannon', rpm: 1700, muzzle: 1025, range: 1400, dmg: 13.5, spread: 0.0044, heat: 0.0052, kick: 0.16,  sound: 'heavy',  color: 0xffa43a },
+  giat30:    { name: '30 mm GIAT 30M791',  short: '30 mm GIAT 30',          cal: 30.0, kind: 'cannon', rpm: 1800, muzzle: 1025, range: 1400, dmg: 12.5, spread: 0.0042, heat: 0.0048, kick: 0.15,  sound: 'heavy',  color: 0xffa43a },
 };
+
+/* ------------------------------------------------------------- missiles */
+// Guide classes: IR = heat-seeking (decoyed by flares), SARH = semi-active
+// radar (needs the shooter's radar lock held all the way in), ARH = active
+// radar (fire-and-forget, tracks on its own after launch). Ranges are in the
+// game's compressed world metres. flare = decoy weight per second at a flare,
+// lockCone = seeker / radar gimbal half-angle (rad), speed = m/s, turn = rad/s.
+export const MISSILES = {
+  ir_s: {
+    name: 'Short-Range IR', short: 'IR Short', cal: 0, kind: 'missile', mclass: 'IR',
+    rpm: 1, muzzle: 430, range: 1900, lockRange: 2600, lockCone: 0.42, lockTime: 0.42,
+    speed: 435, turn: 4.9, dmg: 112, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xffd08a,
+    flare: 0.80, proximity: 9, life: 9, boost: 0.32, armTime: 0.28,
+  },
+  ir_m: {
+    name: 'Medium-Range IR', short: 'IR Med', cal: 0, kind: 'missile', mclass: 'IR',
+    rpm: 1, muzzle: 480, range: 2700, lockRange: 3200, lockCone: 0.40, lockTime: 0.55,
+    speed: 480, turn: 4.1, dmg: 124, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xffc27c,
+    flare: 0.58, proximity: 10, life: 10, boost: 0.4, armTime: 0.34,
+  },
+  sarh: {
+    name: 'Semi-Active Radar', short: 'SARH', cal: 0, kind: 'missile', mclass: 'SARH',
+    rpm: 1, muzzle: 560, range: 3600, lockRange: 6000, lockCone: 0.72, lockTime: 0.95,
+    speed: 560, turn: 3.9, dmg: 138, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xc7e4ff,
+    flare: 0, proximity: 11, life: 12, boost: 0.5, armTime: 0.38, semi: true,
+  },
+  arh: {
+    name: 'Active Radar', short: 'ARH', cal: 0, kind: 'missile', mclass: 'ARH',
+    rpm: 1, muzzle: 600, range: 4800, lockRange: 6000, lockCone: 0.72, lockTime: 0.95,
+    speed: 600, turn: 3.45, dmg: 126, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xb6d9ff,
+    flare: 0.05, proximity: 11, life: 14, boost: 0.55, armTime: 0.4, fireForget: true, radar: true,
+  },
+};
+// Missiles live in the same armament table as guns so shared hit paths
+// (hitPlane / gunLines / MP net hits) can resolve any weapon by id.
+for (const [id, m] of Object.entries(MISSILES)) GUNS[id] = { ...m, id };
+for (const [id, g] of Object.entries(GUNS)) if (!g.id) g.id = id;
 
 /* ---------------------------------------------------------------- fleet */
 // Flight figures are for a loaded fighter at ~1,500 m. x positions of guns are
@@ -161,9 +209,179 @@ export const PLANES = {
     ],
     cockpit: { frame: 0x4b5847, panel: 0x17191a, sight: 'type3', units: 'jp', plate: 'Ki-84-Ia   No. 1147' },
   },
+
+  /* =================================================== modern fighters ===
+   * jet: true switches the flight model to constant dry thrust with an
+   * afterburner stage (abMult). topSpeed is the dry clean speed in m/s; CD0
+   * and the dry thrust are solved so dry thrust balances drag there. rcs scales
+   * how far away radar can lock the airframe. */
+  f22a: {
+    id: 'f22a', nation: 'us', jet: true, name: 'F-22A', full: 'F-22A Raptor', role: '5th-gen air dominance', year: 2005,
+    operator: 'USAF \u00b7 1ST FIGHTER WING', pilot: 'Maj. Vance', engine: '2 \u00d7 F119-PW-100', thrustKn: 312,
+    mass: 29000, wingArea: 78.0, span: 13.56, length: 18.92, topSpeed: 238, abMult: 1.74, CD0: 0.020, skill: 0.95,
+    clMax: 1.22, clAlpha: 3.9, oswald: 0.82, gLimit: 9.0, gNeg: 3.2, maxBank: 82.0,
+    rollRate: 3.65, pitchRate: 1.24, rollWn: 4.3, hull: 215, rcs: 0.34, flares: 24,
+    guns: [{ gun: 'm61', count: 1, ammo: 480, x: [0.9], y: 0.1 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'arh', count: 4 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'us', plate: 'F-22A   AF 05-4091' },
+  },
+  f35a: {
+    id: 'f35a', nation: 'us', jet: true, name: 'F-35A', full: 'F-35A Lightning II', role: '5th-gen multirole', year: 2016,
+    operator: 'USAF \u00b7 388TH FW', pilot: 'Capt. Reyes', engine: '1 \u00d7 F135-PW-100', thrustKn: 191,
+    mass: 24500, wingArea: 42.7, span: 10.7, length: 15.7, topSpeed: 214, abMult: 1.66, CD0: 0.024, skill: 0.90,
+    clMax: 1.25, clAlpha: 3.9, oswald: 0.80, gLimit: 9.0, gNeg: 3.0, maxBank: 82.0,
+    rollRate: 3.30, pitchRate: 1.16, rollWn: 4.0, hull: 198, rcs: 0.30, flares: 20,
+    guns: [{ gun: 'm61', count: 1, ammo: 182, x: [0.55], y: 0.12 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'us', plate: 'F-35A   AF 15-5188' },
+  },
+  fa18e: {
+    id: 'fa18e', nation: 'us', jet: true, name: 'F/A-18E', full: 'F/A-18E Super Hornet', role: 'Carrier strike fighter', year: 2001,
+    operator: 'US NAVY \u00b7 VFA-14', pilot: 'Lt. Cmdr. Hale', engine: '2 \u00d7 F414-GE-400', thrustKn: 200,
+    mass: 23500, wingArea: 46.5, span: 13.68, length: 18.31, topSpeed: 204, abMult: 1.74, CD0: 0.026, skill: 0.86,
+    clMax: 1.32, clAlpha: 4.0, oswald: 0.79, gLimit: 7.8, gNeg: 2.8, maxBank: 81.5,
+    rollRate: 3.65, pitchRate: 1.17, rollWn: 4.2, hull: 192, rcs: 0.78, flares: 30,
+    guns: [{ gun: 'm61', count: 1, ammo: 412, x: [0.35], y: 0.22 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'sarh', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x20262a, panel: 0x0d1012, sight: 'hud', units: 'us', plate: 'F/A-18E   BuNo 166608' },
+  },
+  eft_de: {
+    id: 'eft_de', nation: 'de', jet: true, name: 'Eurofighter', full: 'Eurofighter Typhoon (Luftwaffe)', role: 'Air superiority', year: 2004,
+    operator: 'LUFTWAFFE \u00b7 TAKTLW 73', pilot: 'Maj. Brandt', engine: '2 \u00d7 EJ200', thrustKn: 180,
+    mass: 19500, wingArea: 51.2, span: 10.95, length: 15.96, topSpeed: 226, abMult: 1.78, CD0: 0.022, skill: 0.91,
+    clMax: 1.30, clAlpha: 4.1, oswald: 0.81, gLimit: 9.0, gNeg: 3.2, maxBank: 82.0,
+    rollRate: 4.00, pitchRate: 1.32, rollWn: 4.5, hull: 178, rcs: 0.63, flares: 28,
+    guns: [{ gun: 'bk27', count: 1, ammo: 150, x: [0.62], y: 0.2 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 4 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'de', plate: 'EF-2000   30+71' },
+  },
+  tornado_ecr: {
+    id: 'tornado_ecr', nation: 'de', jet: true, name: 'Tornado ECR', full: 'Panavia Tornado ECR', role: 'SEAD strike fighter', year: 1990,
+    operator: 'LUFTWAFFE \u00b7 TAKTLW 51', pilot: 'Hptm. Falk', engine: '2 \u00d7 RB199 Mk 105', thrustKn: 152,
+    mass: 22500, wingArea: 26.6, span: 13.91, length: 16.72, topSpeed: 196, abMult: 1.64, CD0: 0.033, skill: 0.80,
+    clMax: 1.28, clAlpha: 3.9, oswald: 0.74, gLimit: 7.5, gNeg: 2.6, maxBank: 80.5,
+    rollRate: 3.00, pitchRate: 1.00, rollWn: 3.5, hull: 186, rcs: 0.86, flares: 36,
+    guns: [{ gun: 'bk27', count: 2, ammo: 360, x: [-0.95, 0.95], y: -0.15 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'sarh', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x20262a, panel: 0x0d1012, sight: 'hud', units: 'de', plate: 'TORNADO ECR   46+33' },
+  },
+  eft_uk: {
+    id: 'eft_uk', nation: 'uk', jet: true, name: 'Typhoon FGR4', full: 'Eurofighter Typhoon FGR4', role: 'Multi-role fighter', year: 2008,
+    operator: 'RAF \u00b7 1 (F) SQN', pilot: 'Sqn Ldr. Ashby', engine: '2 \u00d7 EJ200', thrustKn: 180,
+    mass: 19700, wingArea: 51.2, span: 10.95, length: 15.96, topSpeed: 225, abMult: 1.78, CD0: 0.022, skill: 0.92,
+    clMax: 1.30, clAlpha: 4.1, oswald: 0.81, gLimit: 9.0, gNeg: 3.2, maxBank: 82.0,
+    rollRate: 4.00, pitchRate: 1.32, rollWn: 4.5, hull: 178, rcs: 0.63, flares: 28,
+    guns: [{ gun: 'bk27', count: 1, ammo: 150, x: [-0.62], y: 0.2 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 4 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'uk', plate: 'TYPHOON FGR4   ZK381' },
+  },
+  f35b: {
+    id: 'f35b', nation: 'uk', jet: true, name: 'F-35B', full: 'F-35B Lightning II', role: 'STOVL strike fighter', year: 2018,
+    operator: 'RAF \u00b7 617 SQN', pilot: 'Sqn Ldr. Tarrant', engine: '1 \u00d7 F135-PW-600', thrustKn: 191,
+    mass: 22000, wingArea: 42.7, span: 10.7, length: 15.7, topSpeed: 200, abMult: 1.62, CD0: 0.028, skill: 0.88,
+    clMax: 1.27, clAlpha: 3.9, oswald: 0.78, gLimit: 8.6, gNeg: 2.8, maxBank: 81.5,
+    rollRate: 3.05, pitchRate: 1.10, rollWn: 3.9, hull: 188, rcs: 0.32, flares: 20,
+    guns: [{ gun: 'm61', count: 1, ammo: 220, x: [0.62], y: 0.24 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'uk', plate: 'F-35B   ZM148' },
+  },
+  su57: {
+    id: 'su57', nation: 'su', jet: true, name: 'Su-57', full: 'Sukhoi Su-57 Felon', role: '5th-gen air dominance', year: 2020,
+    operator: 'VKS \u00b7 929TH GLITs', pilot: 'Maj. Volkov', engine: '2 \u00d7 AL-41F1', thrustKn: 294,
+    mass: 27000, wingArea: 78.8, span: 14.1, length: 20.1, topSpeed: 231, abMult: 1.80, CD0: 0.023, skill: 0.93,
+    clMax: 1.24, clAlpha: 3.9, oswald: 0.82, gLimit: 9.0, gNeg: 3.4, maxBank: 82.5,
+    rollRate: 3.55, pitchRate: 1.28, rollWn: 4.2, hull: 208, rcs: 0.44, flares: 26,
+    guns: [{ gun: 'gsh301', count: 1, ammo: 150, x: [0.72], y: 0.16 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 4 }],
+    cockpit: { frame: 0x1c2326, panel: 0x0c1113, sight: 'hud', units: 'su', plate: 'Su-57   052 BLUE' },
+  },
+  su35s: {
+    id: 'su35s', nation: 'su', jet: true, name: 'Su-35S', full: 'Sukhoi Su-35S Flanker-E', role: 'Super-maneuverable fighter', year: 2014,
+    operator: 'VKS \u00b7 23RD IAP', pilot: 'Capt. Orlov', engine: '2 \u00d7 AL-41F1S', thrustKn: 284,
+    mass: 26500, wingArea: 62.0, span: 15.3, length: 21.9, topSpeed: 233, abMult: 1.79, CD0: 0.028, skill: 0.90,
+    clMax: 1.28, clAlpha: 4.0, oswald: 0.80, gLimit: 9.5, gNeg: 3.6, maxBank: 83.0,
+    rollRate: 3.40, pitchRate: 1.36, rollWn: 4.0, hull: 204, rcs: 0.88, flares: 32,
+    guns: [{ gun: 'gsh301', count: 1, ammo: 150, x: [0.7], y: 0.18 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'sarh', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1c2326, panel: 0x0c1113, sight: 'hud', units: 'su', plate: 'Su-35S   92 RED' },
+  },
+  f15j: {
+    id: 'f15j', nation: 'jp', jet: true, name: 'F-15J', full: 'Mitsubishi F-15J Eagle', role: 'Air superiority', year: 1981,
+    operator: 'JASDF \u00b7 201ST SQN', pilot: 'Maj. Sato', engine: '2 \u00d7 F100-IHI-220E', thrustKn: 222,
+    mass: 24500, wingArea: 56.5, span: 13.05, length: 19.43, topSpeed: 228, abMult: 1.74, CD0: 0.028, skill: 0.89,
+    clMax: 1.28, clAlpha: 3.9, oswald: 0.78, gLimit: 9.0, gNeg: 3.0, maxBank: 82.0,
+    rollRate: 3.30, pitchRate: 1.22, rollWn: 4.0, hull: 190, rcs: 0.94, flares: 32,
+    guns: [{ gun: 'm61', count: 1, ammo: 940, x: [0.45], y: 0.28 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'sarh', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1e2428, panel: 0x0c1012, sight: 'hud', units: 'jp', plate: 'F-15J   52-8856' },
+  },
+  f2a: {
+    id: 'f2a', nation: 'jp', jet: true, name: 'F-2A', full: 'Mitsubishi F-2A', role: 'Multi-role fighter', year: 2000,
+    operator: 'JASDF \u00b7 3RD SQN', pilot: 'Capt. Mori', engine: '1 \u00d7 F110-IHI-129', thrustKn: 131,
+    mass: 19000, wingArea: 34.8, span: 11.13, length: 15.52, topSpeed: 204, abMult: 1.70, CD0: 0.028, skill: 0.84,
+    clMax: 1.30, clAlpha: 4.0, oswald: 0.80, gLimit: 8.6, gNeg: 2.8, maxBank: 81.5,
+    rollRate: 3.45, pitchRate: 1.16, rollWn: 4.0, hull: 168, rcs: 0.82, flares: 30,
+    guns: [{ gun: 'm61', count: 1, ammo: 512, x: [0.5], y: 0.25 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1e2428, panel: 0x0c1012, sight: 'hud', units: 'jp', plate: 'F-2A   63-8503' },
+  },
+  f35a_jp: {
+    id: 'f35a_jp', nation: 'jp', jet: true, name: 'F-35A', full: 'F-35A Lightning II (JASDF)', role: '5th-gen multirole', year: 2018,
+    operator: 'JASDF \u00b7 302ND SQN', pilot: 'Maj. Tanaka', engine: '1 \u00d7 F135-PW-100', thrustKn: 191,
+    mass: 24500, wingArea: 42.7, span: 10.7, length: 15.7, topSpeed: 214, abMult: 1.66, CD0: 0.024, skill: 0.90,
+    clMax: 1.25, clAlpha: 3.9, oswald: 0.80, gLimit: 9.0, gNeg: 3.0, maxBank: 82.0,
+    rollRate: 3.30, pitchRate: 1.16, rollWn: 4.0, hull: 198, rcs: 0.30, flares: 20,
+    guns: [{ gun: 'm61', count: 1, ammo: 182, x: [-0.55], y: 0.12 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'jp', plate: 'F-35A   79-8705' },
+  },
+  rafale_c: {
+    id: 'rafale_c', nation: 'fr', jet: true, name: 'Rafale C', full: 'Dassault Rafale C F3-R', role: 'Omnirole fighter', year: 2006,
+    operator: 'ARM\u00c9E DE L\'AIR \u00b7 EC 1/7', pilot: 'Cdt. Laurent', engine: '2 \u00d7 M88-2', thrustKn: 150,
+    mass: 18500, wingArea: 73.0, span: 10.9, length: 15.27, topSpeed: 221, abMult: 1.77, CD0: 0.023, skill: 0.92,
+    clMax: 1.30, clAlpha: 4.1, oswald: 0.82, gLimit: 9.0, gNeg: 3.2, maxBank: 82.0,
+    rollRate: 3.85, pitchRate: 1.30, rollWn: 4.3, hull: 174, rcs: 0.54, flares: 28,
+    guns: [{ gun: 'giat30', count: 1, ammo: 125, x: [-0.55], y: 0.22 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 4 }],
+    cockpit: { frame: 0x1b2226, panel: 0x0c1114, sight: 'hud', units: 'fr', plate: 'RAFALE C   113-HV' },
+  },
+  j20: {
+    id: 'j20', nation: 'cn', jet: true, name: 'J-20', full: 'Chengdu J-20 Mighty Dragon', role: '5th-gen air dominance', year: 2017,
+    operator: 'PLAAF \u00b7 9TH BRIGADE', pilot: 'Maj. Wei', engine: '2 \u00d7 WS-10C', thrustKn: 294,
+    mass: 29000, wingArea: 78.0, span: 13.0, length: 20.4, topSpeed: 232, abMult: 1.78, CD0: 0.023, skill: 0.91,
+    clMax: 1.22, clAlpha: 3.8, oswald: 0.81, gLimit: 8.8, gNeg: 3.2, maxBank: 82.0,
+    rollRate: 3.35, pitchRate: 1.20, rollWn: 4.0, hull: 206, rcs: 0.38, flares: 24,
+    guns: [{ gun: 'gsh301', count: 1, ammo: 150, x: [0.6], y: 0.18 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 4 }],
+    cockpit: { frame: 0x1c2226, panel: 0x0c1013, sight: 'hud', units: 'cn', plate: 'J-20   78232' },
+  },
+  gripen_e: {
+    id: 'gripen_e', nation: 'se', jet: true, name: 'JAS 39E', full: 'Saab JAS 39E Gripen', role: 'Light multirole fighter', year: 2019,
+    operator: 'SWEDISH AIR FORCE \u00b7 F 7', pilot: 'Maj. Lindqvist', engine: '1 \u00d7 F414G', thrustKn: 98,
+    mass: 14500, wingArea: 31.0, span: 9.6, length: 15.2, topSpeed: 216, abMult: 1.72, CD0: 0.024, skill: 0.89,
+    clMax: 1.32, clAlpha: 4.1, oswald: 0.81, gLimit: 9.0, gNeg: 3.2, maxBank: 82.0,
+    rollRate: 4.20, pitchRate: 1.35, rollWn: 4.6, hull: 152, rcs: 0.50, flares: 26,
+    guns: [{ gun: 'bk27', count: 1, ammo: 120, x: [0.42], y: 0.25 }],
+    missiles: [{ m: 'ir_s', count: 2 }, { m: 'ir_m', count: 2 }, { m: 'arh', count: 2 }],
+    cockpit: { frame: 0x1c2124, panel: 0x0d1012, sight: 'hud', units: 'se', plate: 'JAS 39E   39-7' },
+  },
 };
-export const PLANE_ORDER = ['p51d', 'p47d', 'bf109g6', 'bf109u4', 'fw190a8', 'spitfire', 'tempest', 'yak3', 'yak9t', 'a6m5', 'ki84'];
-export const planesOf = (nation) => PLANE_ORDER.map((id) => PLANES[id]).filter((p) => p.nation === nation);
+
+export const CLASSIC_ORDER = ['p51d', 'p47d', 'bf109g6', 'bf109u4', 'fw190a8', 'spitfire', 'tempest', 'yak3', 'yak9t', 'a6m5', 'ki84'];
+export const JET_ORDER = ['f22a', 'f35a', 'fa18e', 'eft_de', 'tornado_ecr', 'eft_uk', 'f35b', 'su57', 'su35s', 'f15j', 'f2a', 'f35a_jp', 'rafale_c', 'j20', 'gripen_e'];
+export const PLANE_ORDER = [...JET_ORDER, ...CLASSIC_ORDER];
+// planesOf(nation, era): era 'classic' -> propeller fighters, otherwise the
+// modern jets of that nation (falling back to classic if it has none).
+export const planesOf = (nation, era) => {
+  const all = PLANE_ORDER.map((id) => PLANES[id]).filter((p) => p.nation === nation);
+  const modern = all.filter((p) => p.jet);
+  const classic = all.filter((p) => !p.jet);
+  if (era === 'classic') return classic;
+  if (era === 'all') return all;
+  return modern.length ? modern : classic;
+};
+export const planesOfEra = planesOf;
+export const nationHasEra = (nation, era) => planesOf(nation, era === 'classic' ? 'classic' : 'modern').length > 0;
 
 /* --------------------------------------------------------- derived tune */
 const G = 9.80665;
@@ -177,7 +395,11 @@ export function tuneFor(spec) {
   const V = spec.topSpeed;
   const qS = 0.5 * 1.225 * V * V * S;
   const CLtop = (spec.mass * G) / qS;
-  const CD0 = Math.max(0.0135, spec.power / (V * qS) - k * CLtop * CLtop);
+  const isJet = !!spec.jet;
+  const CD0 = isJet ? Math.max(0.010, spec.CD0 || 0.024) : Math.max(0.0135, spec.power / (V * qS) - k * CLtop * CLtop);
+  // Jet dry thrust balances drag at the quoted dry top speed; the afterburner
+  // multiplies that thrust by abMult (and with it the top speed by sqrt(abMult)).
+  const dryThrust = isJet ? qS * (CD0 + k * CLtop * CLtop) : 0;
   // Mouse-aim handling (Enlisted / War Thunder arcade): the wing keeps its
   // lift into a higher protected coefficient before the stall break, giving
   // the slow-speed turn authority and the corner speed a fighter needs.
@@ -196,6 +418,17 @@ export function tuneFor(spec) {
   });
   const ammo = spec.guns.reduce((a, g) => a + g.ammo, 0);
   const bankLim = Math.min(82, Math.max(77, Math.acos(1 / spec.gLimit) / RAD + 0.4));
+  const missiles = (spec.missiles || []).map((m) => {
+    const d = MISSILES[m.m];
+    return {
+      id: m.m, gun: m.m, name: d.name, short: d.short, kind: 'missile', mclass: d.mclass,
+      count: m.count, ammo: m.count, range: d.range, lockRange: d.lockRange, lockCone: d.lockCone,
+      lockTime: d.lockTime, speed: d.speed, turn: d.turn, dmg: d.dmg, muzzle: d.muzzle,
+      flare: d.flare, proximity: d.proximity, life: d.life, boost: d.boost, armTime: d.armTime,
+      semi: !!d.semi, fireForget: !!d.fireForget, radar: !!d.radar, color: d.color, cal: 0,
+    };
+  });
+  const power = isJet ? dryThrust * 300 : spec.power;
 
   return {
     id: spec.id, name: spec.name, full: spec.full, role: spec.role, year: spec.year,
@@ -212,7 +445,10 @@ export function tuneFor(spec) {
     Cm0: 0.016, Cmalpha: -0.68, Cmq: -20, Cmde: 1.05, Cmstall: -0.34,
     Cnbeta: 0.075, Cnp: -0.030, Cnr: -0.14, Cndr: 0.105, Cnda: -0.006,
     defl: { aileron: 0.28, elevator: 0.40, rudder: 0.34 }, actRate: 26,
-    power: spec.power, idlePower: 0.10, staticThrust: spec.mass * G * 2.25, thrRate: 4,
+    power, idlePower: 0.10, staticThrust: isJet ? dryThrust : spec.mass * G * 2.25, thrRate: 4,
+    jet: isJet, abMult: isJet ? (spec.abMult || 1.7) : 1, dryThrust,
+    engine: spec.engine || '', thrustKn: spec.thrustKn || 0,
+    rcs: spec.rcs || 1, flares: spec.flares || 0, flareMax: spec.flares || 0, missiles,
     fcs: {
       maxBank: (spec.maxBank || bankLim) * RAD, pitchUpMax: 1.15, pitchDownMax: 1.00,
       gLimit: spec.gLimit * 1.18, gNeg: spec.gNeg * 1.55, clProtect: stallCL, alphaLimit: 1.0,
@@ -242,18 +478,29 @@ export function tuneFor(spec) {
 }
 
 export function armamentText(spec) {
-  return spec.guns.map((g) => {
+  const guns = spec.guns.map((g) => {
     const d = GUNS[g.gun];
     return g.count + ' \u00d7 ' + d.name + ' (' + g.ammo + ')';
-  }).join('   ');
+  });
+  const msl = (spec.missiles || []).map((m) => m.count + ' \u00d7 ' + MISSILES[m.m].name);
+  return guns.concat(msl).join('   ');
 }
 
 export function ammoText(spec) {
-  return spec.guns.reduce((a, g) => a + g.ammo, 0).toLocaleString('en-US') + ' rds';
+  const rounds = spec.guns.reduce((a, g) => a + g.ammo, 0).toLocaleString('en-US') + ' rds';
+  const msl = (spec.missiles || []).reduce((a, m) => a + m.count, 0);
+  return msl ? rounds + ' \u00b7 ' + msl + ' msl' : rounds;
 }
 
 export function powerHp(spec) {
+  if (spec.jet) return Math.round((spec.thrustKn || 0));
   return Math.round(spec.power / 745.7);
+}
+
+// Dry + afterburner top speed in km/h for briefing cards.
+export function jetSpeedKmh(spec, ab) {
+  const V = spec.topSpeed * (ab ? Math.sqrt(spec.abMult || 1.7) : 1);
+  return Math.round(V * 3.6);
 }
 
 // Probe order for the opponent picker: everything except the player's own mount.

@@ -10,7 +10,7 @@ import { mergeByMaterial } from './df-batch.js';
 export function createCockpit(THREE, spec, T) {
   const cp = spec.cockpit || {};
   const units = cp.units || 'us';
-  const metric = units === 'de' || units === 'su' || units === 'jp';
+  const metric = ['de', 'su', 'jp', 'fr', 'cn', 'se'].includes(units);
   const sightKind = cp.sight || 'k14';
   const TAU = Math.PI * 2, RAD = Math.PI / 180;
   const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -63,6 +63,33 @@ export function createCockpit(THREE, spec, T) {
       label: 'MANIFOLD', unit2: 'MM HG', rpmMax: 2600, gMax: 12, oilUnit: '\u00b0C',
       oilMin: 20, oilMax: 120, oilStep: 25, oilGreen0: 55, oilGreen1: 95, fuelUnit: 'FUEL',
       pattern: 'mottle', accent2: '#c44336',
+    },
+    fr: {
+      bg: '#20252a', bg2: '#2d343a', seam: '#0b0d0f', edge: '#5a636b', rivet: '#3b4349',
+      plate: '#14181c', plateEdge: '#828b92', txt: '#e9e6d8', dim: '#b3b2a8',
+      bezel: '#4f585f', bezelHi: '#a7b0b6', bezelLo: '#0c0f12', face: '#11161a', faceHi: '#28333c',
+      mark: '#f2efe2', markDim: '#c5c2b5', accent: '#3bb58a', red: '#e8563c', amber: '#e6bd40',
+      label: 'PCN', unit2: 'MACH', rpmMax: 3000, gMax: 15, oilUnit: '\u00b0C',
+      oilMin: 20, oilMax: 140, oilStep: 30, oilGreen0: 60, oilGreen1: 105, fuelUnit: 'CARBURANT',
+      pattern: 'hammer', accent2: '#e6bd40',
+    },
+    cn: {
+      bg: '#24282b', bg2: '#30363a', seam: '#0c0e10', edge: '#5e666b', rivet: '#3e464b',
+      plate: '#16191c', plateEdge: '#858c91', txt: '#ece7d6', dim: '#b8b5a8',
+      bezel: '#525a60', bezelHi: '#aab2b8', bezelLo: '#0d1013', face: '#12161a', faceHi: '#2a333a',
+      mark: '#f5f1e2', markDim: '#c8c4b5', accent: '#e0a83a', red: '#e8563c', amber: '#e6bd40',
+      label: 'HUD', unit2: 'MACH', rpmMax: 3000, gMax: 15, oilUnit: '\u00b0C',
+      oilMin: 20, oilMax: 140, oilStep: 30, oilGreen0: 60, oilGreen1: 105, fuelUnit: 'FUEL',
+      pattern: 'hammer', accent2: '#e0a83a',
+    },
+    se: {
+      bg: '#20262b', bg2: '#2d353b', seam: '#0b0d0f', edge: '#5a636b', rivet: '#3b4349',
+      plate: '#14181c', plateEdge: '#828b92', txt: '#e9e6d8', dim: '#b3b2a8',
+      bezel: '#4f585f', bezelHi: '#a7b0b6', bezelLo: '#0c0f12', face: '#11161a', faceHi: '#28333c',
+      mark: '#f2efe2', markDim: '#c5c2b5', accent: '#4aa8d8', red: '#e8563c', amber: '#e6bd40',
+      label: 'HUD', unit2: 'MACH', rpmMax: 3000, gMax: 15, oilUnit: '\u00b0C',
+      oilMin: 20, oilMax: 140, oilStep: 30, oilGreen0: 60, oilGreen1: 105, fuelUnit: 'FUEL',
+      pattern: 'wrinkle', accent2: '#4aa8d8',
     },
   };
   const th = THEMES[units] || THEMES.us;
@@ -160,7 +187,7 @@ export function createCockpit(THREE, spec, T) {
     x.translate(128, 128);
     x.lineCap = 'round'; x.lineJoin = 'round';
     const col = kind === 'revi' ? '#fff2d2' : kind === 'pbp' ? '#e6f3b4'
-      : kind === 'type3' ? '#ffc27c' : kind === 'mk2' ? '#ffe08a' : '#ffd27a';
+      : kind === 'type3' ? '#ffc27c' : kind === 'mk2' ? '#ffe08a' : kind === 'hud' ? '#7dffb0' : '#ffd27a';
     x.strokeStyle = col; x.fillStyle = col;
     x.shadowColor = col; x.shadowBlur = 6;
     const ring = (r, lw, dash) => {
@@ -219,6 +246,22 @@ export function createCockpit(THREE, spec, T) {
       dot(4.4);
       // lower range ladder
       for (let i = 0; i < 4; i++) line(-10 + i * 7, 92, -10 + i * 7, 82, 1.6);
+    } else if (kind === 'hud') {
+      // modern forward HUD: boresight cross, heading scale and pitch ladder
+      ring(86, 1.6, [10, 6]);
+      ring(10, 2.4);
+      line(-70, 0, -12, 0, 2.2); line(70, 0, 12, 0, 2.2);
+      line(0, -70, 0, -12, 2.2); line(0, 54, 0, 12, 2.2);
+      for (let i = 1; i <= 3; i++) {
+        const yy = 26 + i * 15;
+        line(-26 + i * 4, yy, 26 - i * 4, yy, 1.6);
+        line(0, yy, 0, yy - 5, 1.6);
+      }
+      for (let i = 0; i < 5; i++) {
+        const xx = -44 + i * 22;
+        line(xx, 96, xx, 88, 1.6);
+      }
+      dot(3.4);
     } else if (kind === 'pbp') {
       // Soviet PBP-1 reflector: luminous ring and cross with long stadia
       ring(78, 3.2);
@@ -912,7 +955,7 @@ export function createCockpit(THREE, spec, T) {
     depthWrite: false, side: THREE.DoubleSide, toneMapped: false,
   });
   const matMirror = new THREE.MeshPhongMaterial({ color: 0x9fb5c2, shininess: 140, specular: 0xffffff, emissive: 0x1a262f });
-  const noseColors = { us: 0xaab2b7, de: 0x4c574a, uk: 0x53604f, su: 0x4f5c4a, jp: 0x3f4b3e };
+  const noseColors = { us: 0xaab2b7, de: 0x4c574a, uk: 0x53604f, su: 0x4f5c4a, jp: 0x3f4b3e, fr: 0x4d565b, cn: 0x4a5258, se: 0x4c5654 };
   const matNose = new THREE.MeshPhongMaterial({ color: noseColors[units] || 0x4c574a, shininess: 26, specular: 0x2b2d2e });
 
   function addBox(w, h, d, mat, px, py, pz, rx = 0, ry = 0, rz = 0) {
@@ -947,7 +990,7 @@ export function createCockpit(THREE, spec, T) {
     return m;
   }
 
-  const style = (spec.model && spec.model.canopy) || ({ p51d: 'bubble', p47d: 'bubble', bf109g6: 'framed', bf109u4: 'framed', fw190a8: 'framed', spitfire: 'framed', tempest: 'bubble', yak3: 'bubble', yak9t: 'bubble', a6m5: 'greenhouse', ki84: 'bubble' }[spec.id]) || 'framed';
+  const style = spec.jet ? 'bubble' : ((spec.model && spec.model.canopy) || ({ p51d: 'bubble', p47d: 'bubble', bf109g6: 'framed', bf109u4: 'framed', fw190a8: 'framed', spitfire: 'framed', tempest: 'bubble', yak3: 'bubble', yak9t: 'bubble', a6m5: 'greenhouse', ki84: 'bubble' }[spec.id]) || 'framed');
   const bubble = style === 'bubble';
 
   // --- cockpit tub: instrument panel, glare shield, side consoles, firewall.
