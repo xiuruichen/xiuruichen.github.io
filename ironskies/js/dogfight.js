@@ -2307,8 +2307,8 @@ function setupRound() {
     player.cockpit.group.visible = false;
     player.cockpit.markDirty();
   }
-  if (game.mp) feedAdd('FIRST TO 15 · Kill +3 · Assist +1 · Bounty +5','info');
-  if (game.mp) feedAdd('ROOM ' + mp.roomId + ' \u00b7 ' + (world.mapName || 'THE CHANNEL') + ' \u2014 ' + (mp.peers.size + 1) + ' pilots in the fight. Good hunting.', 'info');
+  if (game.mp && !game.touch) feedAdd('FIRST TO 15 · Kill +3 · Assist +1 · Bounty +5','info');
+  if (game.mp) feedAdd(game.touch ? 'FIRST TO 15 · KILL +3 · ASSIST +1 · ★ +5' : 'ROOM ' + mp.roomId + ' \u00b7 ' + (world.mapName || 'THE CHANNEL') + ' \u2014 ' + (mp.peers.size + 1) + ' pilots in the fight. Good hunting.', 'info');
   else if (game.mode === 'squad') feedAdd('SCRAMBLE \u2014 eight hostiles inbound. Good hunting.', 'info');
 
   recenterAim(); mouse.fire = false; mouse.zoom = false; zoomSm = 1;
