@@ -61,6 +61,30 @@ export function createJetModels(THREE, basePath = './models/jets/') {
       }
       x.strokeRect(38,65,38,200); x.strokeRect(38,273,38,42);
       x.fillStyle='#bac6ce'; x.fillRect(470,-30,8,330); x.fillRect(483,-30,4,330);
+      // Recessed panel seams, turbine access panels and heat-stained nozzle petals.
+      x.save();
+      x.strokeStyle='#adb5c0';x.lineWidth=1.2;
+      for (const z of [-308,-194,-88,36,164,328,393]) {
+        x.beginPath();x.moveTo(0,z);x.lineTo(63,z);
+        x.lineTo(122,z+35);x.stroke();
+      }
+      x.beginPath();x.moveTo(22,-365);x.lineTo(56,-202);x.lineTo(113,-105);
+      x.lineTo(126,311);x.lineTo(94,395);x.stroke();
+      for (let j=0;j<7;j++){
+        x.fillStyle=j%2?'#bbc0c8':'#d1d6db';
+        x.fillRect(84,78+j*6,23,3);
+      }
+      for (const z of [211,277,341]){
+        x.strokeRect(20,z,34,47); x.fillStyle='#abb3bc';
+        for(let j=0;j<5;j++) x.fillRect(24,z+5+j*8,2,2);
+      }
+      const tint=x.createLinearGradient(0,360,0,510);
+      tint.addColorStop(0,'#ffffff00');tint.addColorStop(.72,'#958d85a8');tint.addColorStop(1,'#4a4a52d5');
+      x.fillStyle=tint;x.fillRect(0,360,114,152);
+      for(let j=3;j<112;j+=10){
+        x.fillStyle='#47495670';x.fillRect(j,436,2,76);
+      }
+      x.restore();
       x.translate(302,markingZ*1024); x.scale(1,size.x/size.z);
       if (nation==='us') {
         x.fillStyle='#525e70'; x.fillRect(-66,-13,132,26);
@@ -81,7 +105,7 @@ export function createJetModels(THREE, basePath = './models/jets/') {
       x.restore();
     }
     const map = new THREE.CanvasTexture(c); map.flipY=false; map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
-    return new THREE.MeshPhongMaterial({map,vertexColors:true,shininess:18,specular:0x323940,side:THREE.DoubleSide});
+    return new THREE.MeshPhongMaterial({map,vertexColors:true,shininess:28,specular:0x535d68,side:THREE.DoubleSide});
   }
 
   // Cluster vertices in model space once per airframe. The small mesh
@@ -118,6 +142,29 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     mesh.name='distant';mesh.visible=false;
     return mesh;
   }
+  // Shared exhaust shader. The local axial coordinate drives the shock
+  // cells so they stretch with nozzle power without any texture uploads.
+  const exhaust=new THREE.ShaderMaterial({
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+    uniforms:{clock:{value:0}},
+    vertexShader:`
+      varying vec2 st;
+      void main(){st=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}
+    `,
+    fragmentShader:`
+      varying vec2 st;
+      uniform float clock;
+      void main(){
+        float z=st.y;
+        float phase=z*25.-clock*3.;
+        float flicker=.92+.08*sin(clock*81.+z*26.+sin(st.x*31.4));
+        float bands=pow(max(0.,cos(phase)),3.);
+        vec3 flame=mix(vec3(.29,.39,1.),vec3(1.,.34,.075),smoothstep(.03,.6,z));
+        flame+=vec3(.3,.22,.17)*bands;
+        gl_FragColor=vec4(flame,.48*(1.-smoothstep(.21,1.,z))*flicker);
+      }
+    `
+  });
   function parse(buf,id) {
     const dv=new DataView(buf), n=dv.getUint32(12,true);
     const data=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,20,n)));
@@ -141,13 +188,24 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     group.add(airframe,glazing,silhouette(body,canopy));
     const plume=new THREE.Group(); plume.position.set(0,y,z); plume.name='burners'; plume.visible=false;
     for (const cx of dx?[-dx,dx]:[0]) {
-      for(const [width,len,color,opacity] of [[1,2.4,0x426dff,.36],[.82,1.65,0xff8e37,.63],[.6,.92,0xffe3b3,.85]]) {
-        const cone=new THREE.ConeGeometry(width*r,len,20);
-        cone.rotateX(Math.PI/2); cone.translate(cx,0,len*.5-.09);
-        plume.add(new THREE.Mesh(cone,new THREE.MeshBasicMaterial({
-          color,opacity,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
-        })));
+      const verts=[],uv=[],idx=[];
+      for(let j=0;j<=36;j++){
+        const t=j/36, radius=r*(1-.76*t+.045*Math.cos(t*25.13));
+        for(let a=0;a<=12;a++){
+          const theta=a*Math.PI/6;
+          verts.push(cx+radius*Math.cos(theta),radius*Math.sin(theta),t*4.2-.14);
+          uv.push(a/12,t);
+          const i=j*13+a;
+          if(j && a)idx.push(i-14,i-13,i,i-14,i,i-1);
+        }
       }
+      const geo=new THREE.BufferGeometry();
+      geo.setAttribute('position',new THREE.Float32BufferAttribute(verts,3));
+      geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geo.setIndex(idx);
+      plume.add(new THREE.Mesh(geo,exhaust));
+      const core=new THREE.CircleGeometry(r*.88,18);
+      core.translate(cx,0,.03);
+      plume.add(new THREE.Mesh(core,new THREE.MeshBasicMaterial({color:0xffe3ae,side:THREE.DoubleSide})));
     }
     group.add(plume);
     const eye=canopy.boundingBox.getCenter(new THREE.Vector3());
@@ -174,5 +232,5 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     g.userData.glassMesh=g.getObjectByName('canopy');
     return g;
   }
-  return {IDS,preload,build,has:id=>cache.has(id)};
+  return {IDS,preload,build,tick:t=>exhaust.uniforms.clock.value=t,has:id=>cache.has(id)};
 }

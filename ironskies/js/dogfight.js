@@ -1,16 +1,17 @@
 /* Iron Skies | modern and classic air combat */
+import {receiver,damageMap} from './df-avionics.js?v=vector1';
 import * as THREE from 'three';
 import {
   PLANES, PLANE_ORDER, NATIONS, NATION_ORDER, GUNS, MISSILES,
   planesOf, planesOfEra, nationHasEra, tuneFor, powerHp, jetSpeedKmh, opponentOrder,
-} from './df-data.js?v=furball1';
-import { createFlight } from './df-flight.js?v=furball1';
+} from './df-data.js?v=vector1';
+import { createFlight } from './df-flight.js?v=vector1';
 import { createModels } from './df-models.js';
-import { createJetModels } from './df-jetmodels.js?v=furball1';
-import { createWorldKit } from './df-world.js?v=furball1';
-import { createCockpit } from './df-cockpit.js?v=furball1';
+import { createJetModels } from './df-jetmodels.js?v=vector1';
+import { createWorldKit } from './df-world.js?v=vector1';
+import { createCockpit } from './df-cockpit.js?v=vector1';
 import { createAI } from './df-ai.js';
-import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=furball1';
+import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=vector1';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -314,16 +315,16 @@ function makeEntity(spec, isBot, team, label) {
 // aircraft are assigned to the engine, oil/coolant systems, fuel tanks,
 // wings, tail, pilot or guns by hit location; damage there degrades the
 // effective flight model / armament instead of only subtracting a hull bar.
-const COMP_ORDER = ['engine', 'oil', 'coolant', 'fuel', 'wingL', 'wingR', 'tail', 'pilot', 'guns'];
+const COMP_ORDER = ['engine', 'oil', 'coolant', 'fuel', 'wingL', 'wingR', 'tail', 'pilot', 'guns', 'radar'];
 const COMP_NAMES = {
   engine: 'ENGINE', oil: 'OIL', coolant: 'COOLANT', fuel: 'FUEL',
-  wingL: 'WING L', wingR: 'WING R', tail: 'TAIL', pilot: 'PILOT', guns: 'GUNS',
+  wingL: 'WING L', wingR: 'WING R', tail: 'TAIL', pilot: 'PILOT', guns: 'GUNS', radar:'RADAR',
 };
 function makeComponents(e) {
   const h = e.tune.hull;
   const maxes = {
     engine: 0.50, oil: 0.30, coolant: 0.30, fuel: 0.40,
-    wingL: 0.58, wingR: 0.58, tail: 0.45, pilot: 0.34, guns: 0.38,
+    wingL: 0.58, wingR: 0.58, tail: 0.45, pilot: 0.34, guns: 0.38, radar:.48,
   };
   const c = {}, st = {};
   for (const id of COMP_ORDER) {
@@ -350,6 +351,13 @@ function pickComponent(target, pos) {
   const halfSpan = Math.max(3, target.tune.span * 0.5);
   const halfLen = Math.max(4, target.tune.spec.length * 0.5);
   let nx = _hitLoc.x / halfSpan, nz = _hitLoc.z / halfLen;
+  if(target.tune.jet) {
+    // Jets have aft engines and a forward cockpit. Use the same zones as the plan view.
+    const a=Math.abs(nx)*.5,v=(nz+1)*.5;
+    if(v>.83 || (v>.69 && a>.12)) return 'tail';
+    if(a>.16 && v>.17) return nx<0?'wingL':'wingR';
+    return v<.15?'radar':v<.32?'pilot':v<.4?'guns':v<.49?'coolant':v<.59?'fuel':v<.66?'oil':'engine';
+  }
   if (Math.hypot(nx, nz) < 0.09) {
     // centre / API test hit: scatter across the airframe like a burst
     const r = Math.random();
@@ -670,6 +678,8 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyC' && game.phase === 'fly' && !game.paused) toggleView();
   if (game.phase === 'fly' && !game.paused) {
     if (e.code === 'KeyR') recenterAim();
+    else if (e.code==='KeyJ' && !e.repeat) jam();
+    else if (e.code==='KeyZ' && !e.repeat) swarm();
     else if (e.code === 'KeyG' && !e.repeat) fireSalvo();
     else if (e.code === 'KeyF') fireMissile(player);
     else if (e.code === 'KeyQ') cycleMissile(1);
@@ -830,6 +840,9 @@ function wireTouchUI() {
     const n = $(id); if (!n) return;
     n.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); fn(); if (n.blur) n.blur(); });
   };
+  hold('visor',()=>{keys.KeyH=true;},()=>{keys.KeyH=false;});
+  hold('scrambleRadar',jam);
+  hold('swarm',swarm);
   hold('tb-zoom', () => { mouse.zoom = true; }, () => { mouse.zoom = false; });
   hold('tb-thr-up', () => { player.thr = clamp(player.thr + 0.1, 0.25, 1); });
   hold('tb-thr-dn', () => { player.thr = clamp(player.thr - 0.1, 0.25, 1); });
@@ -1226,7 +1239,10 @@ function foesOf(src) {
 function lockRangeFor(src, tgt, m) {
   if (!tgt) return 0;
   const rcs = Math.max(0.18, (tgt.tune && tgt.tune.rcs) || 1);
-  if (!m || m.radar || m.semi) return Math.min(m ? m.lockRange : 6000, game.mp ? 1800+3000*rcs : 6000*rcs);
+  if (!m || m.radar || m.semi) {
+    const max=Math.min(m?.lockRange||10500, 7200+3200*rcs);
+    return max*(.32+.68*compFrac(src,'radar'))*(tgt.jamT>0?.24:1)*(src.jamT>0?.55:1);
+  }
   let heat = 1;
   if (tgt.burn) heat += 0.28; else if (tgt.thr > 0.9) heat += 0.10;
   return m.lockRange * heat;
@@ -1264,6 +1280,23 @@ function currentLock(e) {
 // Separate tracks keep building even when cycling the primary or using IR.
 const salvo = [];
 const salvoButton = $('salvo');
+function cue(msg) {game.mslEvent=msg; game.mslEventT=game.time;}
+function jam() {
+  if (!player.tune.jet || player.dead || game.phase!=='fly' || game.paused || player.jamCD>0) return;
+  player.jamT=4;player.jamCD=21;cue('ECM ON · RADAR LIMITED');
+  SFX.lock(1);
+}
+function swarm() {
+  if (!player.tune.jet || player.dead || game.phase!=='fly' || game.paused) return;
+  if (!player.pods) return cue('REARM AT CYAN RING');
+  if (player.mslCd>0) return cue('LAUNCHER CYCLING');
+  const targets=enemies.filter(e=>e.track>=1 && canLockTarget(player,e,null,.72,Math.min(4900,lockRangeFor(player,e,null))));
+  if (!targets.length) return cue('SWARM · NEED TRACK WITHIN 4.9 KM');
+  targets.sort((a,b)=>a===game.hudTarget?-1:b===game.hudTarget?1:player.pos.distanceToSquared(a.pos)-player.pos.distanceToSquared(b.pos));
+  let n=0;
+  for(let j=0;j<5;j++) if(releaseMissile(player,MISSILES.swarm,-1,targets[j%targets.length],false,j+1)) n++;
+  if(n){player.pods--;player.mslCd=3.8;cue('SWARM ×'+n+' · '+Math.min(targets.length,n)+' TARGETS');}
+}
 function scanContacts(dt) {
   salvo.length = 0;
   const i = player.arhIndex;
@@ -1310,10 +1343,12 @@ function updatePlayerLock(dt) {
   const ht = (game.hudTarget && missileTargetable(game.hudTarget)) ? game.hudTarget : null;
   const R = player.radarLock, I = player.irLock;
   const radarOK = !!ht && canLockTarget(player, ht, null, 0.72, lockRangeFor(player,ht,null));
-  stepLockObj(R, ht, radarOK, 0.95, dt);
+  if(!radarOK && ht?.jamT>0) R.prog=0;
+  stepLockObj(R, ht, radarOK, 1.15, dt);
+  if(m?.semi && ht && player.pos.distanceToSquared(ht.pos)>m.range*m.range) R.prog=0;
   if (m && m.mclass === 'IR') {
     if (I.mslId !== m.id) { I.mslId = m.id; I.tgt = null; I.prog = 0; }
-    const irOK = !!ht && canLockTarget(player, ht, m, m.lockCone, lockRangeFor(player, ht, m));
+    const irOK = !!ht && canLockTarget(player, ht, m, keys.KeyH?1.38:m.lockCone, lockRangeFor(player, ht, m));
     stepLockObj(I, ht, irOK, m.lockTime, dt);
   } else {
     I.mslId = '';
@@ -1395,7 +1430,7 @@ function deployFlares(e) {
   }
   const n = Math.min(2, e.flares);
   e.flares -= n;
-  e.flareCd = 0.5;
+  e.flareCd = 1.15;
   _uFwd.set(0, 0, -1).applyQuaternion(e.quat);
   _uRight.set(1, 0, 0).applyQuaternion(e.quat);
   _uUp.set(0, 1, 0).applyQuaternion(e.quat);
@@ -1432,9 +1467,14 @@ function seduceMissilesByFlares(target, flares) {
     // while crossing the missile's path. A hot engine resists IR decoys.
     const ir = m.m.mclass === 'IR';
     const cross = 1 - Math.abs(m.dir.dot(target.vel) / Math.max(1,target.vel.length()));
-    const chance = ir ? m.m.flare * (target.burn ? .59 : .96) : .22 + .66 * cross;
-    if (m.pos.distanceTo(target.pos) > 3600) continue;
-    if (Math.random() < chance) {
+    const d=m.pos.distanceTo(target.pos);
+    if (d>3200 || d<85) continue;
+    const timing=d<360?.45:d>1900?.55:1;
+    const heat=target.burn?.36:target.thr>.9?.78:1;
+    const chance=(ir?m.m.flare*(.57+.28*cross)*heat:.12+.52*cross+(target.jamT>0?.2:0))*timing;
+    const repeat=m.fooledAttempts||0;
+    m.fooledAttempts=repeat+1;
+    if (Math.random() < chance/(1+repeat*.85)) {
       m.mode = 'decoy';
       m.decoy = valid[Math.floor(Math.random() * valid.length)];
       m.decoyed = true;
@@ -1482,7 +1522,7 @@ function guideMissile(mis, tgtPos, tgtVel, turn, dt, leadK) {
   _uDes.normalize();
   const dot = clamp(mis.dir.dot(_uDes), -1, 1);
   if (dot < 0.999999) {
-    const maxA = turn * dt;
+    const maxA = turn * dt * (mis.m.id==='swarm' && mis.age<.36 ? .16 : 1);
     const ang = Math.acos(dot);
     if (ang <= maxA) mis.dir.copy(_uDes);
     else {
@@ -1511,7 +1551,7 @@ function acquireMissileTarget(mis, range, cosCone) {
     if (!missileTargetable(f)) continue;
     _uTo.subVectors(f.pos, mis.pos);
     const d = _uTo.length();
-    if (d > range || d < 1) continue;
+    if (d > range || d < 1 || (mis.m.radar && f.jamT>0 && d>1200)) continue;
     const dot = _uTo.dot(mis.dir) / d;
     if (dot < cosCone) continue;
     let score = dot * 2.2 - d / range;
@@ -1534,11 +1574,12 @@ function launchEntityMissile(src, m, idx, tgt, opts) {
   _uFwd.set(0, 0, -1).applyQuaternion(src.quat);
   _uRight.set(1, 0, 0).applyQuaternion(src.quat);
   _uUp.set(0, 1, 0).applyQuaternion(src.quat);
-  const side = opts.rail ? [-2.4,2.4,0][opts.rail-1] : ((src.slot || 0) % 2 ? -1 : 1) * 0.95;
+  const side = opts.rail ? [-2.4,2.4,0,-3.6,3.6][opts.rail-1] : ((src.slot || 0) % 2 ? -1 : 1) * 0.95;
   const pos = new THREE.Vector3().copy(src.pos)
     .addScaledVector(_uFwd, src.spec.length * 0.42 + 1.5)
     .addScaledVector(_uRight, side).addScaledVector(_uUp, -0.35);
   const dir = _uFwd.clone().normalize();
+  if(m.id==='swarm') dir.addScaledVector(_uRight,side*.115).addScaledVector(_uUp,(opts.rail%2?.14:-.14)).normalize();
   const speed0 = Math.min(m.speed * 0.82, Math.max(115, src.speed * 0.78));
   const mis = {
     alive: true, node, mesh: node.mesh, m,
@@ -1611,7 +1652,7 @@ function drawMissile(mis, dt) {
   mis.mesh.quaternion.setFromUnitVectors(FWD, mis.dir);
   mis.smokeT -= dt;
   if (mis.smokeT <= 0) {
-    mis.smokeT = mis.cosmetic ? 0.055 : 0.028;
+    mis.smokeT = mis.age>2 ? .24 : mis.m.id==='swarm' ? .09 : mis.cosmetic ? .06 : .035;
     emitSmoke(pools, mis.pos.x, mis.pos.y, mis.pos.z, false);
   }
   const b = mis.m.boost || 0.4;
@@ -1643,6 +1684,14 @@ function stepMissile(mis, dt) {
   }
   let tgt = mis.target;
   if (tgt && !missileTargetable(tgt)) { tgt = null; mis.target = null; }
+  if(tgt && m.radar && tgt.jamT>0 && !mis.jamChecked && mis.pos.distanceTo(tgt.pos)>1200){
+    mis.jamChecked=true;
+    if(Math.random()<(m.id==='swarm'?.72:.52)){
+      if(mis.uid) mp.sendEv({k:'break',uid:mis.uid,tgt:tgt.peerId});
+      if(mis.src===player) cue('ECM · TRACK LOST');
+      detonateMissile(mis,null);return;
+    }
+  }
   if (!tgt && mis.salvo) { detonateMissile(mis,null); return; }
   if (!tgt) {
     if (m.mclass === 'ARH') {
@@ -1743,22 +1792,22 @@ function fireMissile(e) {
     } else if (isARH) {
       unlocked = !radarLocked;
     }
-    if (dist > Math.max(m.range * 1.3, lockRangeFor(e, tgt, m) * 1.35)) {
+    if (dist > (m.semi ? m.range : Math.max(m.range,lockRangeFor(e,tgt,m)))) {
       game.mslEvent = 'OUT OF RANGE'; game.mslEventT = game.time; return false;
     }
   } else {
     if (m.mclass === 'IR' && !((e.aiMslT || 0) >= m.lockTime * 1.05)) return false;
-    if (m.semi && !radarLocked) return false;
+    if ((m.semi || m.radar) && !radarLocked) return false;
     if (dist < 240 || dist > Math.min(m.range * 1.05, lockRangeFor(e, tgt, m) * 1.05)) return false;
   }
   return releaseMissile(e,m,idx,tgt,unlocked,0);
 }
 function releaseMissile(e,m,idx,tgt,unlocked,rail) {
   const isP = e===player;
-  e.mslAmmo[idx]--;
+  if(idx>=0) e.mslAmmo[idx]--;
   e.mslCd = isP ? 0.85 : 1.1;
   const mis = launchEntityMissile(e, m, idx, tgt, { unlocked, rail });
-  if (!mis) { e.mslAmmo[idx]++; e.mslCd = 0; return false; }
+  if (!mis) { if(idx>=0) e.mslAmmo[idx]++; e.mslCd = 0; return false; }
   if (rail < 2 && (isP || e.pos.distanceTo(player.pos) < 2600)) SFX.missile();
   if (isP) {
     game.launches++;
@@ -1789,12 +1838,14 @@ function updateAILock(e, dt, tgt, noseDot, dist) {
     e.aiMslT = 0; e.aiMslId = '';
     return;
   }
-  const radarRange = 6000 * Math.max(0.18, tgt.tune.rcs || 1);
+  const radarRange = lockRangeFor(e,tgt,null);
   const radarOK = dist <= radarRange && noseDot >= Math.cos(0.72);
   stepLockObj(e.radarLock, tgt, radarOK, 0.95, dt);
+  if (e.aiStart===undefined) e.aiStart=0;
+  if (game.time<e.aiStart) return;
   const pref = dist > 2600 ? ['ARH', 'SARH', 'IR'] : ['IR', 'ARH', 'SARH'];
   let pick = -1, pickM = null;
-  if (radarOK) {
+  if (radarOK || noseDot>.91) {
     for (const cls of pref) {
       for (let i = 0; i < ms.length && pick < 0; i++) {
         const m = ms[i];
@@ -1812,11 +1863,12 @@ function updateAILock(e, dt, tgt, noseDot, dist) {
   }
   if (pick < 0 || !pickM) { e.aiMslT = Math.max(0, (e.aiMslT || 0) - dt * 0.7); e.aiMslId = ''; return; }
   if (e.aiMslId !== pickM.id) { e.aiMslId = pickM.id; e.aiMslT = 0; }
-  if (!radarOK) { e.aiMslT = Math.max(0, (e.aiMslT || 0) - dt * 0.7); return; }
+  if (!radarOK && pickM.mclass!=='IR') { e.aiMslT = Math.max(0, (e.aiMslT || 0) - dt * 0.7); return; }
   e.aiMslT = (e.aiMslT || 0) + dt;
   if (e.aiMslT < pickM.lockTime * 1.08 || (e.mslCd || 0) > 0) return;
   const prevSel = e.mslSel;
   e.mslSel = pick; e.aiTarget = tgt;
+  if (tgt===player && activeMissiles.filter(m=>m.target===player && m.mode==='track').length>=2) return;
   if (fireMissile(e)) {
     e.mslCd = Math.max(4.2, 7.4 + rnd(0, 4.5) - (e.tune.skill || 0.8) * 2.2);
     e.aiMslT = 0; e.aiMslId = '';
@@ -1835,7 +1887,7 @@ function aiCountermeasures(dt) {
     for (const m of activeMissiles) {
       if (!m.alive || m.cosmetic || m.mode !== 'track' || m.team === e.team || m.target !== e) continue;
       const d = m.pos.distanceTo(e.pos);
-      if (d < 1600 && m.m.mclass === 'IR' && (!threat || d < threat.d)) threat = { d };
+      if (d < 1450 && (m.m.mclass === 'IR' || d<950) && (!threat || d < threat.d)) threat = { d };
     }
     if (threat && Math.random() < dt * (1.3 + (e.pilot.skill || 0.8) * 1.5)) deployFlares(e);
   }
@@ -2011,7 +2063,7 @@ function hitPlane(target, pos, gun, src) {
   // subsystem hit: assign the round to an airframe component and apply its effects
   const compId = pickComponent(target, pos);
   const cc = target.comp[compId];
-  cc.hp = Math.max(0, cc.hp - dmg * (heavy ? 1.12 : 1.0));
+  cc.hp = Math.max(0,cc.hp-dmg*(missile?.63:heavy?1.12:1));
   if (compId === 'fuel' && compFrac(target, 'fuel') < 0.45 && Math.random() < 0.4) target.fire = true;
   if (compId === 'engine' && compFrac(target, 'engine') <= 0.001) target.fire = true;
   if (compId === 'wingL' && cc.hp <= 0) target.wingLost = -1;
@@ -2141,10 +2193,12 @@ function placeBody(e, pos, dir, speed, thr) {
     contributors.clear(); lifeId++;
     e.arhIndex = e.tune.missiles.findIndex(m=>m.mclass==='ARH');
     for (const foe of enemies) foe.track = 0;
-    e.reloadAt = 0;
+    e.reloadAt = 0; game.nextDial=0; game.lastSignal=0;game.helmetMix=0;
     salvoButton.hidden = true;
   }
-  e.mslAmmo = e.tune.missiles.map((m) => m.count); e.mslSel = 0; e.mslCd = 0;
+  e.aiStart=rnd(1.8,game.mode==='squad'?6:3.5);
+  e.jamT=e.jamCD=0; e.pods=2; e.illuminating='';
+  e.mslAmmo = e.tune.missiles.map((m) => m.count); e.mslSel = Math.max(0,e.tune.missiles.findIndex(m=>m.id==='arh')); e.mslCd = 0;
   e.flares = e.tune.flares || 0; e.flareMax = e.tune.flareMax || 0; e.flareCd = 0;
   e.radarLock = { tgt: null, prog: 0 };
   e.irLock = { tgt: null, prog: 0, mslId: '' };
@@ -2199,8 +2253,8 @@ function setupSquadSpawns(ownSpec, foeSpec) {
     const e = enemies[i];
     prepEntity(e, foeSpec, 'enemy', i === 0 ? foeSpec.pilot : foeSpec.pilot + ' ' + (i + 1));
     const col = i % 4, row = Math.floor(i / 4);
-    const f = 1340 + ((i * 37) % 3) * 170 + rnd(-70, 70);
-    const r = (col - 1.5) * 340 + rnd(-70, 70);
+    const f = (ownSpec.jet?6150+row*850:1340) + ((i * 37) % 3) * 170 + rnd(-70, 70);
+    const r = (col - 1.5) * (ownSpec.jet?1080:340) + rnd(-70, 70);
     const u = -130 + row * 500 + rnd(-70, 70);
     p.copy(player.pos).addScaledVector(F, f).addScaledVector(R, r).addScaledVector(U, u);
     p.y = clamp(p.y, 650, 3600);
@@ -2259,6 +2313,10 @@ function setupRound() {
       bot.tune.power *= 1.0;
       const pat = pickOpening();
       const sp = AI.openingSpawn(pat, player, _spawn);
+      if (ownSpec.jet) {
+        sp.pos.set(rnd(-1600,1600),rnd(1200,2300),-10100);
+        sp.dir.subVectors(player.pos,sp.pos).normalize();sp.speed=195;sp.label='RADAR INTERCEPT';
+      }
       placeBody(bot, sp.pos, sp.dir, sp.speed, 1);
       bot.pilot = AI.newPilot(foeSpec.skill, {
         seed: (Math.random() * 1e9) >>> 0,
@@ -2495,7 +2553,7 @@ function readPlayerInput(dt) {
   const th = ((keys.ShiftLeft || keys.ShiftRight) ? 1 : 0) - ((keys.ControlLeft || keys.ControlRight) ? 1 : 0);
   _in.thr = clamp(player.thr + th * 0.62 * dt, 0.25, 1);
   _in.fire = !!keys.Space || mouse.fire || touchFire > 0;
-  _in.burn = !!(keys.KeyB || touchBurn);
+  _in.burn = !!(keys.KeyB || touchBurn) && compFrac(player,'engine')>.25;
   // The pointer circle picks a point in the world along the camera ray, and the
   // nose is aimed from the aircraft itself at that point, so the chase camera's
   // offset adds no parallax. The depth is the firing solution (the exact
@@ -2544,7 +2602,7 @@ function readPlayerInput(dt) {
   _in.aimDir = null;
   game.turning = game.returning = false;
   const r = Math.hypot(player.pos.x,player.pos.z+4200);
-  const home = game.mp && r>6400 && (r>8500 || !ht || player.pos.distanceToSquared(ht.pos)>3000*3000);
+  const home = game.mp && r>9600 && (r>12000 || !ht || player.pos.distanceToSquared(ht.pos)>3000*3000);
   if (home || (keys.KeyT && ht && player.tune.jet)) {
     if (home) turnDir.set(0,1450,-4200);
     else turnDir.copy(ht.pos);
@@ -2602,7 +2660,7 @@ function syncABVisual(e) {
   if (ab.visible !== on) ab.visible = on;
   if (!on) return;
   const fl = 1 + Math.sin(game.time * 53 + (e.slot || 0) * 1.9) * 0.07;
-  if (e.mesh.userData.baked) { ab.scale.z = (0.4 + 1.1 * k) * fl; return; }
+  if (e.mesh.userData.baked) { ab.scale.z = (0.28 + .85 * k) * fl; return; }
   ab.scale.set(0.72 + 0.34 * k, 0.72 + 0.34 * k, (0.55 + 1.05 * k) * fl);
 }
 
@@ -2781,7 +2839,7 @@ function reserveSupply() {
 function updateScope() {
   if (!player.tune.jet) return;
   const distance = gate.position.distanceTo(player.pos);
-  const spent = player.rt.ammo < player.rt.total || player.flares < player.flareMax ||
+  const spent = player.pods<2 || player.rt.ammo < player.rt.total || player.flares < player.flareMax ||
     player.mslAmmo.some((n,i) => n < player.tune.missiles[i].count);
   gate.visible = game.time >= nextSupply && distance > 150;
   if (gate.visible) gate.lookAt(player.pos);
@@ -2789,7 +2847,7 @@ function updateScope() {
     nextSupply = game.time + 28;
     for (const b of player.rt.barrels) b.ammo = b.max;
     syncGunRows(player.rt);
-    player.flares = player.flareMax;
+    player.flares = player.flareMax; player.pods=2;
     player.mslAmmo = player.tune.missiles.map(m=>m.count);
     feedAdd('Rearmed · guns, missiles and decoys full', 'ally');
     SFX.lock(2);
@@ -2797,6 +2855,12 @@ function updateScope() {
   if (game.time < nextSweep) return;
   nextSweep = game.time + .05;
   reserveSupply();
+  const key=game.touch?'':'J ';
+  setText($('scrambleRadar'),player.jamT>0?'ECM '+player.jamT.toFixed(1):key+'JAM'+(player.jamCD?' '+Math.ceil(player.jamCD):''));
+  setCls($('scrambleRadar'),'ready',player.jamT>0);
+  setText($('swarm'),(game.touch?'':'Z ')+'SWARM '+player.pods);
+  setCls($('swarm'),'ready',player.pods>0 && !player.mslCd && enemies.some(e=>e.track>=1 && player.pos.distanceToSquared(e.pos)<4900**2));
+  setCls($('visor'),'ready',!!keys.KeyH);
   const ready = salvo.length>=2 && player.mslCd<=0;
   salvoButton.hidden = player.arhIndex<0 || enemies.length<2;
   if (!salvoButton.hidden) {
@@ -2816,7 +2880,7 @@ function updateScope() {
   ctx.moveTo(-31,-62); ctx.lineTo(0,0); ctx.lineTo(31,-62); ctx.stroke();
   const dot = (pos,color,selected,service=false) => {
     const dx = pos.x-player.pos.x, dz = pos.z-player.pos.z;
-    const k = 65 / Math.max(4000, Math.hypot(dx,dz));
+    const k = 65 / Math.max(10000, Math.hypot(dx,dz));
     const x = (dx*c+dz*s)*k, y = (dz*c-dx*s)*k;
     ctx.fillStyle = ctx.strokeStyle = color;
     if (service) ring(x,y,4);
@@ -2835,8 +2899,10 @@ function updateScope() {
 
 function updateFly(dt) {
   game.time += dt;
+  player.jamT=Math.max(0,player.jamT-dt);
+  player.jamCD=Math.max(0,player.jamCD-dt);
   updateScope();
-  if (game.targetHold <= 0 || !missileTargetable(game.hudTarget)) pickHudTarget(false);
+  if ((!keys.KeyH && game.targetHold <= 0) || !missileTargetable(game.hudTarget)) pickHudTarget(false);
 
   const input = readPlayerInput(dt);
   stepFlight(player, input, effTune(player), dt);
@@ -2903,20 +2969,14 @@ function updateFly(dt) {
   updateFires(dt);
   if (game.phase !== 'fly') return;
   game.threat = computeThreat();
-  if (game.threat > 0) {
-    game.rwrT = (game.rwrT || 0) - dt;
-    if (game.rwrT <= 0) {
-      game.rwrT = game.threat >= 2 ? 0.26 : 0.55;
-      SFX.rwr(game.threat);
-    }
-  }
+  receiver(player,enemies,activeMissiles,game,mp,SFX,dt);
   syncVisuals(dt);
   updateTracers(dt, true);
   updateSmokes(pools, dt);
   updateSparks(pools, dt);
   updateDebris(pools, dt);
   damageSmoke(dt);
-  SFX.engine(player.thr, player.speed, player.burn);
+  SFX.engine(player.thr,player.speed,player.abFrac,player.tune.jet);
   if (player.stalled && game.time - game.lastStall > 1.7) {
     game.lastStall = game.time;
     SFX.stall();
@@ -3152,6 +3212,13 @@ function updateCamera(dt) {
     camera.near = CAM.nearWorld; camera.far = CAM.farWorld;
     camera.fov = camFovCur;
   }
+  const look=keys.KeyH && player.tune.jet && missileTargetable(game.hudTarget);
+  game.helmetMix+=(Number(!!look)-game.helmetMix)*(1-Math.exp(-dt*10));
+  if(game.helmetMix>.005 && missileTargetable(game.hudTarget)) {
+    _qStall.copy(camera.quaternion);
+    camera.lookAt(game.hudTarget.pos);
+    camera.quaternion.slerp(_qStall,1-game.helmetMix);
+  }
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld();
   camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
@@ -3242,7 +3309,11 @@ function mpBuildState(now) {
     const w = player.omega;
     st.w = [Math.round(w.x * 1000) / 1000, Math.round(w.y * 1000) / 1000, Math.round(w.z * 1000) / 1000];
     st.t = Math.round(player.thr * 100) / 100;
-    if (player.tune.jet) { st.b = player.burn ? 1 : 0; st.ab = Math.round((player.abFrac || 0) * 100) / 100; }
+    if (player.tune.jet) {
+      st.ecm=player.jamT>0?1:0;
+      const r=player.radarLock;
+      if(r?.prog>=1 && r.tgt?.peerId)st.paint=r.tgt.peerId;
+      st.b = player.burn ? 1 : 0; st.ab = Math.round((player.abFrac || 0) * 100) / 100; }
   }
   return st;
 }
@@ -3261,7 +3332,7 @@ function mpPickSpawn() {
   const slot = pilots.length > 1 ? 360 * pilots.indexOf(mp.selfId) / pilots.length : (h >>> 0) % 360;
   const jitter = rnd(-8,8);
   let a = ((slot + jitter) / 360) * TAU;
-  const r = rnd(1500, 1900);
+  const r = player.tune.jet ? (netList.some(missileTargetable)?rnd(3400,4300):rnd(3730,4080)) : rnd(1500,1900);
   let band = pilots.length === 2 ? 1400 : [1250, 1600, 1000, 1800][(h >>> 8) & 3];
   // On respawn aim for the busiest group. Sample the approach ring to
   // avoid spawning between two opponents or directly in front of one.
@@ -3441,6 +3512,7 @@ function mpConsumeState(rec, ent) {
     return;
   }
   if (ent.inactive || ent.dead || !ent.netSeen) mpPlaceRemote(ent, p, q, v);
+  ent.jamT=msg.ecm?1:0; ent.illuminating=msg.paint||'';
   ent.netBurn = !!msg.b;
   ent.netAb = msg.ab != null ? clamp(+msg.ab || 0, 0, 1) : (msg.b ? 1 : 0);
   // Network jitter buffer: compare arrival spacing with send spacing (both are
@@ -3541,7 +3613,7 @@ function mpApplyNetHit(msg, fromId) {
   if (!Object.hasOwn(GUNS,msg.g) || !netPeers.has(fromId)) return;
   const gDef = GUNS[msg.g];
   const missileHit = gDef.kind === 'missile';
-  const dmg = gDef.dmg * (player.tune.jet && gDef.kind==="cannon" ? 1.2 : 1);
+  const dmg = gDef.dmg * (player.tune.jet && gDef.kind==="cannon" ? .86 : 1);
   const heavy = gDef.kind === 'heavy' || gDef.kind === 'cannon' || missileHit;
   const attacker = netPeers.get(fromId);
   const aLabel = attacker ? attacker.label : 'A hostile';
@@ -3555,7 +3627,7 @@ function mpApplyNetHit(msg, fromId) {
   player.hullFrac = clamp(player.hull / player.hullMax, 0, 1);
   const compId = COMP_ORDER.includes(msg.c) ? msg.c : pickComponent(player, _tmpB);
   const cc = player.comp[compId];
-  cc.hp = Math.max(0, cc.hp - dmg * (heavy ? 1.12 : 1.0));
+  cc.hp = Math.max(0, cc.hp - dmg * (missileHit?.63:heavy?1.12:1));
   if (compId === 'fuel' && compFrac(player, 'fuel') < 0.45 && Math.random() < 0.4) player.fire = true;
   if (compId === 'engine' && compFrac(player, 'engine') <= 0.001) player.fire = true;
   if (compId === 'wingL' && cc.hp <= 0) player.wingLost = -1;
@@ -4102,7 +4174,7 @@ function updateHUD() {
     setStyle(el.bandwho, 'color', 'var(--dim)');
     setText(el.bandsub, '');
   } else {
-    setText(el.bandwho, ht.spec.name.toUpperCase() + ' \u00b7 ' + ht.label.toUpperCase());
+    setText(el.bandwho, (ht.jamT>0?'ECM · ':'')+ht.spec.name.toUpperCase() + ' \u00b7 ' + ht.label.toUpperCase());
     setStyle(el.bandwho, 'color', '');
     const bearing = Math.atan2(toBot.dot(right), toBot.dot(fwd));
     let clock = Math.round(((bearing / TAU) * 12 + 12) % 12);
@@ -4144,8 +4216,16 @@ function updateHUD() {
   const ndc = ht ? _hNdc.copy(ht.pos).project(camera) : _hNdc.set(2, 2, 0);
   const onScreen = !!ht && camDirFwd && Math.abs(ndc.x) < 0.97 && Math.abs(ndc.y) < 0.97 && ndc.z < 1;
 
-  if (ht && dist < 4500 && onScreen) {
-    const s = clamp(1500 / Math.max(1, dist), 0.55, 1.4);
+  const visor=$('helmetData');
+  visor.hidden=!(ht && player.tune.jet && onScreen && (keys.KeyH || dist>2600));
+  if(!visor.hidden){
+    const closure=Math.round(_tmpB.subVectors(player.vel,ht.vel).dot(toBot)/Math.max(dist,1));
+    setText(visor,(keys.KeyH?'HMD  ':'')+(dist/1000).toFixed(1)+' KM  '+(closure>=0?'+':'')+closure+' M/S');
+    setStyle(visor,'left',clamp((ndc.x*.5+.5)*W,80,W-80)+'px');
+    setStyle(visor,'top',clamp((.5-ndc.y*.5)*H+33,70,H-70)+'px');
+  }
+  if (ht && dist < 12500 && onScreen) {
+    const s = clamp(1500 / Math.max(1, dist), 0.68, 1.4);
     setStyle(el.lock, 'left', ((ndc.x * 0.5 + 0.5) * W) + 'px');
     setStyle(el.lock, 'top', ((-ndc.y * 0.5 + 0.5) * H) + 'px');
     setStyle(el.lock, 'transform', 'translate(-50%,-50%) scale(' + s.toFixed(2) + ')');
@@ -4154,8 +4234,8 @@ function updateHUD() {
     setStyle(el.lock, 'opacity', '0');
   }
   setCls(el.lock,'marked',salvo.length>=2 && salvo.includes(ht));
-  setCls(el.lock, 'tracking', lockTrack && dist < 4500 && onScreen);
-  setCls(el.lock, 'locked', lockOn && dist < 4500 && onScreen);
+  setCls(el.lock, 'tracking', lockTrack && dist < 12500 && onScreen);
+  setCls(el.lock, 'locked', lockOn && dist < 12500 && onScreen);
 
   if (ht && camDirFwd && dist < player.tune.muzzle * 1.35) {
     // exact lead for the round the guns actually fire: it leaves at muzzle
@@ -4194,14 +4274,14 @@ function updateHUD() {
         const dx = e.pos.x - player.pos.x, dy = e.pos.y - player.pos.y, dz = e.pos.z - player.pos.z;
         const de = Math.hypot(dx, dy, dz);
         const front = _hCam.copy(e.pos).applyMatrix4(camera.matrixWorldInverse).z < 0;
-        if (front && de < 5200) {
+        if (front && de < 12500) {
           const p = _hNdc.copy(e.pos).project(camera);
           if (Math.abs(p.x) < 0.97 && Math.abs(p.y) < 0.97 && p.z < 1) {
-            const s = clamp(1150 / Math.max(1, de), 0.36, 1.2);
+            const s = clamp(1150 / Math.max(1, de), 0.44, 1.2);
             setStyle(node, 'left', ((p.x * 0.5 + 0.5) * W) + 'px');
             setStyle(node, 'top', ((-p.y * 0.5 + 0.5) * H) + 'px');
             setStyle(node, 'transform', 'translate(-50%,-50%) scale(' + s.toFixed(2) + ')');
-            setStyle(node, 'opacity', clamp(0.92 - de / 6500, 0.28, 0.7).toFixed(2));
+            setStyle(node, 'opacity', clamp(0.92 - de / 12000, 0.62, 0.88).toFixed(2));
             setCls(node, 'ally', e.team === 'ally');
             setCls(node,'marked',salvo.length>=2 && salvo.includes(e));
             show = true;
@@ -4229,6 +4309,7 @@ function updateHUD() {
   setCls(el.reticle, 'warm', !rt.overheated && rt.heat > T.heatWarn);
   setStyle(el.reticle, 'transform', 'translate(-50%,-50%) scale(' + (1 + game.kick * 0.16).toFixed(3) + ')');
 
+  damageMap(player,compFrac);
   // ---- own-aircraft component damage schematic
   for (let i = 0; i < el.dmgNodes.length; i++) {
     const node = el.dmgNodes[i], id = node.getAttribute('data-comp');
@@ -4374,7 +4455,7 @@ function gunLines(spec) {
     const d = MISSILES[m.m];
     return `<div class="gline msl"><span class="gn">${m.count} \u00d7 ${d.name}</span><span class="dots"></span><span class="gv">${d.mclass}</span></div>`;
   }).join('');
-  return guns + msl;
+  return guns + msl + (spec.jet?'<div class="gline msl"><span class="gn">2 × Swarm pod</span><span class="dots"></span><span class="gv">5 EACH</span></div>':'');
 }
 
 function renderEnemyLine() {
@@ -4541,7 +4622,7 @@ $('modes').addEventListener('click', (e) => {
 let last = performance.now();
 let worldT = 0;
 function updateWorld(dt) {
-  worldT += dt;
+  worldT += dt; jetModels.tick(worldT);
   for (const s of world.ships) s.group.position.y = s.baseY + Math.sin(worldT * 0.5 + s.phase) * 0.45;
 }
 
@@ -4565,7 +4646,7 @@ function switchDetail(e,pixels) {
   if (far===farMesh.visible) return;
   farMesh.visible = far;
   bodyMesh.visible = glassMesh.visible = !far;
-  for (let j=0;j<ab.children.length;j++) ab.children[j].visible = !far || j%3===1;
+  for (let j=0;j<ab.children.length;j++) ab.children[j].visible = !far || j%2===1;
 }
 function renderScene() {
   const pixels = innerHeight*.5*camera.projectionMatrix.elements[5];

@@ -51,28 +51,33 @@ export const GUNS = {
 // game's compressed world metres. flare = decoy weight per second at a flare,
 // lockCone = seeker / radar gimbal half-angle (rad), speed = m/s, turn = rad/s.
 export const MISSILES = {
+  swarm: {
+    name:'Swarm interceptor', short:'Swarm', cal:0,kind:'missile',mclass:'SWARM',id:'swarm',
+    radar:true, fireForget:true, range:4900, lockRange:4900, speed:680, turn:2.5,
+    dmg:30, proximity:8, life:10, boost:.42, armTime:.35, color:0xffcf89,
+  },
   ir_s: {
     name: 'Short-Range IR', short: 'IR Short', cal: 0, kind: 'missile', mclass: 'IR',
-    rpm: 1, muzzle: 430, range: 1900, lockRange: 2600, lockCone: 0.42, lockTime: 0.5,
-    speed: 420, turn: 4.5, dmg: 68, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xffd08a,
+    rpm: 1, muzzle: 430, range: 3200, lockRange: 3200, lockCone: 0.42, lockTime: 0.5,
+    speed: 570, turn: 3.8, dmg: 103, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xffd08a,
     flare: 1.0, proximity: 9, life: 9, boost: 0.35, armTime: 0.35,
   },
   ir_m: {
     name: 'Medium-Range IR', short: 'IR Med', cal: 0, kind: 'missile', mclass: 'IR',
-    rpm: 1, muzzle: 480, range: 2700, lockRange: 3200, lockCone: 0.38, lockTime: 0.65,
-    speed: 460, turn: 3.8, dmg: 78, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xffc27c,
+    rpm: 1, muzzle: 480, range: 4100, lockRange: 4100, lockCone: 0.38, lockTime: 0.65,
+    speed: 630, turn: 3.1, dmg: 110, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xffc27c,
     flare: 0.85, proximity: 10, life: 10, boost: 0.42, armTime: 0.4,
   },
   sarh: {
     name: 'Semi-Active Radar', short: 'SARH', cal: 0, kind: 'missile', mclass: 'SARH',
-    rpm: 1, muzzle: 560, range: 3600, lockRange: 6000, lockCone: 0.7, lockTime: 1.1,
-    speed: 540, turn: 3.5, dmg: 88, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xc7e4ff,
+    rpm: 1, muzzle: 560, range: 7800, lockRange: 7800, lockCone: 0.7, lockTime: 1.1,
+    speed: 800, turn: 1.8, dmg: 132, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xc7e4ff,
     flare: 0, proximity: 11, life: 12, boost: 0.52, armTime: 0.45, semi: true,
   },
   arh: {
     name: 'Active Radar', short: 'ARH', cal: 0, kind: 'missile', mclass: 'ARH',
-    rpm: 1, muzzle: 600, range: 4800, lockRange: 6000, lockCone: 0.7, lockTime: 1.1,
-    speed: 580, turn: 3.1, dmg: 82, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xb6d9ff,
+    rpm: 1, muzzle: 600, range: 10500, lockRange: 10500, lockCone: 0.7, lockTime: 1.1,
+    speed: 880, turn: 1.6, dmg: 124, spread: 0, heat: 0, kick: 0, sound: 'missile', color: 0xb6d9ff,
     flare: 0.1, proximity: 11, life: 14, boost: 0.58, armTime: 0.5, fireForget: true, radar: true,
   },
 };
@@ -369,6 +374,9 @@ export const PLANES = {
 
 export const CLASSIC_ORDER = ['p51d', 'p47d', 'bf109g6', 'bf109u4', 'fw190a8', 'spitfire', 'tempest', 'yak3', 'yak9t', 'a6m5', 'ki84'];
 export const JET_ORDER = ['f22a', 'f35a', 'fa18e', 'eft_de', 'tornado_ecr', 'eft_uk', 'f35b', 'su57', 'su35s', 'f15j', 'f2a', 'f35a_jp', 'rafale_c', 'j20', 'gripen_e'];
+for (const id of JET_ORDER) {
+  for(const rack of PLANES[id].missiles) rack.count+=rack.m==='arh'?4:rack.m==='ir_s'?2:0;
+}
 export const PLANE_ORDER = [...JET_ORDER, ...CLASSIC_ORDER];
 // planesOf(nation, era): era 'classic' -> propeller fighters, otherwise the
 // modern jets of that nation (falling back to classic if it has none).
@@ -419,10 +427,11 @@ export function tuneFor(spec) {
   const ammo = spec.guns.reduce((a, g) => a + g.ammo, 0);
   const bankLim = Math.min(82, Math.max(77, Math.acos(1 / spec.gLimit) / RAD + 0.4));
   const missiles = (spec.missiles || []).map((m) => {
+    const count=m.count;
     const d = MISSILES[m.m];
     return {
       id: m.m, gun: m.m, name: d.name, short: d.short, kind: 'missile', mclass: d.mclass,
-      count: m.count, ammo: m.count, range: d.range, lockRange: d.lockRange, lockCone: d.lockCone,
+      count, ammo: count, range: d.range, lockRange: d.lockRange, lockCone: d.lockCone,
       lockTime: d.lockTime, speed: d.speed, turn: d.turn, dmg: d.dmg, muzzle: d.muzzle,
       flare: d.flare, proximity: d.proximity, life: d.life, boost: d.boost, armTime: d.armTime,
       semi: !!d.semi, fireForget: !!d.fireForget, radar: !!d.radar, color: d.color, cal: 0,

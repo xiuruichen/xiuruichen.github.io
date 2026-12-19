@@ -68,10 +68,18 @@ const SFX = (() => {
     if (master) master.gain.value = m ? 0 : 0.5;
   }
 
-  function engine(thr, spd, burn = 0) {
+  function engine(thr, spd, burn = 0, jet=false) {
     if (!ctx || !engOsc) return;
     const t = ctx.currentTime;
     const ab = clamp(burn || 0, 0, 1);
+    if(jet){
+      engOsc.frequency.setTargetAtTime(115+thr*138+ab*43,t,.24);
+      engGain.gain.setTargetAtTime(.019+.018*thr,t,.24);
+      engFilter.frequency.setTargetAtTime(630+thr*670,t,.26);
+      windGain.gain.setTargetAtTime(.15+thr*.33+ab*.32+spd*.00032,t,.14);
+      windFilter.frequency.setTargetAtTime(480+thr*420+ab*490,t,.22);
+      return;
+    }
     engOsc.frequency.setTargetAtTime(48 + thr * 52 + spd * 0.02 + ab * 34, t, 0.1);
     engGain.gain.setTargetAtTime(0.035 + thr * 0.085 + ab * 0.05, t, 0.15);
     engFilter.frequency.setTargetAtTime(200 + thr * 340 + ab * 620, t, 0.18);
@@ -262,10 +270,25 @@ const SFX = (() => {
     else if (stage === 1) blip(980, 0.055, 'square', 0.045);
     else blip(620, 0.05, 'triangle', 0.03);
   }
-  function rwr(level) {
+  function rwr(level,pan=0) {
     if (!ctx || muted) return;
-    if (level >= 2) blip(1760, 0.06, 'square', 0.055, -120);
-    else if (level === 1) blip(1240, 0.05, 'square', 0.04);
+    if(!level)return;
+    const t=ctx.currentTime;
+    const pulse=(lag,hz,duration,gain)=>{
+      const osc=ctx.createOscillator(),env=ctx.createGain(),start=t+lag;
+      osc.type=level>2?'triangle':'sine';osc.frequency.value=hz;
+      env.gain.setValueAtTime(.0001,start);
+      env.gain.exponentialRampToValueAtTime(gain,start+.006);
+      env.gain.exponentialRampToValueAtTime(.0001,start+duration);
+      osc.connect(env);
+      if(ctx.createStereoPanner){
+        const side=ctx.createStereoPanner();side.pan.value=pan*.8;env.connect(side).connect(master);
+      }else env.connect(master);
+      osc.start(start);osc.stop(start+duration+.01);
+    };
+    if(level===1)pulse(0,740,.085,.055);
+    else if(level===2){pulse(0,990,.145,.10);pulse(.155,990,.145,.1);}
+    else {pulse(0,1450,.15,.17);pulse(.12,level===4?2080:1120,.14,.16);}
   }
   function abKick() {
     if (!ctx || muted) return;

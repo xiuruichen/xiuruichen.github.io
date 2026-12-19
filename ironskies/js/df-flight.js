@@ -113,7 +113,7 @@ export function createFlight(THREE) {
       const ab = clamp(p.abFrac || 0, 0, 1);
       const gain = ab * ((T.abMult || 1.7) - 1) * (0.55 + 0.45 * clamp(thr, 0, 1));
       const recovery = 1-smooth(.68,1,V/T.topSpeed);
-      const boost = T.mass*3.7*recovery*thr*(T.staticThrust/T.dryThrust);
+      const boost = T.mass*4.8*recovery*thr*(T.staticThrust/T.dryThrust);
       return (dry+boost)*(1+gain);
     }
     const P = T.power * (T.idlePower + (1 - T.idlePower) * Math.pow(clamp(thr, 0.01, 1.5), 1.2));
@@ -163,10 +163,13 @@ export function createFlight(THREE) {
     const CL = (T.CL0 + T.CLalpha * alpha) * (1 - T.stallDrop * st);
     const AR = b * b / S;
     // Use the same induced drag for forces and the instructor's load cap.
-    const kInd = (T.jet ? .34 : 1) / (Math.PI*T.oswald*AR);
+    const authority=T.jet ? clamp((p.sThr-.6)*1.9,0,.72)+.28*p.abFrac : 0;
+    const kInd = (T.jet ? .33-.09*authority : 1) / (Math.PI*T.oswald*AR);
     const CD = T.CD0 + CL*CL*kInd + T.stallDrag*st;
     const CY = -T.CYbeta * beta;
-    const L = qS * CL, D = qS * CD, Ys = qS * CY;
+    // Extra lift authority models powered high-angle turns in the modern game.
+    const liftQ=qS*(1+authority*(.28+Math.min(.16,Math.max(0,m/S-420)/2200)));
+    const L = liftQ * CL, D = qS * CD, Ys = qS * CY;
     p.gLoad = L / (m * T.gravity);
     if (p.dbg) { p.dbg.D = D; p.dbg.CD = CD; }
 
@@ -191,12 +194,12 @@ export function createFlight(THREE) {
     const g0 = T.gravity;
 
     // load-factor and AoA protection at this dynamic pressure
-    const clG = F.gLimit * m * g0 / Math.max(1, qS);
+    const clG = F.gLimit * m * g0 / Math.max(1, liftQ);
     const clMax = Math.min(F.clProtect, clG);
     const alphaMax = Math.min(T.alphaStall * F.alphaLimit, (clMax - T.CL0) / T.CLalpha);
-    const clNeg = -F.gNeg * m * g0 / Math.max(1, qS);
+    const clNeg = -F.gNeg * m * g0 / Math.max(1, liftQ);
     const alphaMin = Math.max(-0.46 * T.alphaStall, (clNeg - T.CL0) / T.CLalpha);
-    const nAvail = Math.max(0.2, (qS * clMax) / m * 0.95 / g0);
+    const nAvail = Math.max(0.2, (liftQ * clMax) / m * 0.95 / g0);
     const nNegAvail = Math.min(nAvail, F.gNeg * 0.94);
     const vRef = Math.max(45, V);
 
@@ -207,9 +210,9 @@ export function createFlight(THREE) {
     // into the stall.
     const thrNow = thrustOf(p, T, V, p.thr);
     const clSus = Math.sqrt(Math.max(0, (thrNow * 0.98 / Math.max(1, qS) - T.CD0) / kInd));
-    const nSus = Math.min(0.92 * nAvail, Math.max(1.05, qS * clSus / (m * g0)));
+    const nSus = Math.min(0.92 * nAvail, Math.max(1.05, liftQ * clSus / (m * g0)));
     const energy = smooth(PUR.vLo * vStall, PUR.vHi * vStall, V);
-    const nCap = nSus + (nAvail - nSus) * energy;
+    const nCap = nSus + (nAvail - nSus) * Math.min(1,energy+.36*authority);
 
     // Aim instructor: the pointer circle is where the guns are aimed. The view
     // trails the nose (first-order lag), the pointer picks a ray off the view
@@ -249,7 +252,7 @@ export function createFlight(THREE) {
       _rRef.normalize();
       _uRef.crossVectors(_rRef, _vHatW).normalize();
     }
-    const nNegEff = Math.max(0.04, -(T.CL0 + T.CLalpha * alphaMin) * qS / (m * g0) * 0.90);
+    const nNegEff = Math.max(0.04, -(T.CL0 + T.CLalpha * alphaMin) * liftQ / (m * g0) * 0.90);
 
     // largest fraction of a rotation w the wing can follow: the specific force
     // the wing would need to swing the flight path at w (acceleration normal
@@ -284,7 +287,7 @@ export function createFlight(THREE) {
     if (sv > 1e-6) {
       const angV = Math.atan2(sv, cv);
       _viewAxis.divideScalar(sv);                            // axis turning the view toward the nose
-      const sV = fitTurn(_wDem.copy(_viewAxis).multiplyScalar(angV / PUR.viewLag));
+      const sV = fitTurn(_wDem.copy(_viewAxis).multiplyScalar(angV * (1+.5*authority) / PUR.viewLag));
       _wDem.multiplyScalar(sV);
       if (dt > 0) {
         _dq.setFromAxisAngle(_viewAxis, _wDem.length() * dt);
@@ -375,7 +378,7 @@ export function createFlight(THREE) {
     } else {
       // rate limit with a braking curve into the target bank so the roll
       // arrives without sailing past it
-      const rrCap = Math.min(F.roll.rateMax, Math.sqrt(2 * PUR.rollBrake * Math.abs(bankErr)) + 0.04);
+      const rrCap = Math.min(F.roll.rateMax*(1+.18*authority), Math.sqrt(2 * (1+.33*authority) * PUR.rollBrake * Math.abs(bankErr)) + 0.04);
       rollRateDes = Math.abs(bankErr) < PUR.rollDead ? 0
         : clamp(PUR.kRoll * bankErr - PUR.kd * rates.roll, -rrCap, rrCap);
     }
@@ -389,7 +392,7 @@ export function createFlight(THREE) {
     const n0 = clamp(cosGv / Math.max(0.2, Math.cos(p.bank)), -nNegEff, nCap);
 
     const liftDes = nCmd * m * g0;
-    const alphaDes = clamp(((liftDes / Math.max(1, qS)) - T.CL0) / T.CLalpha, alphaMin, alphaMax);
+    const alphaDes = clamp(((liftDes / Math.max(1, liftQ)) - T.CL0) / T.CLalpha, alphaMin, alphaMax);
 
     // desired body rates: the velocity turns at the flight-path rotation, the
     // nose adds a fast slew onto the aim ray, and the angle-of-attack loop
