@@ -70,6 +70,16 @@
   }
   .tab:hover { color: var(--paper); }
   .tab.on { color: var(--amber); border-bottom-color: var(--amber); font-weight: 700; }
+  .tab.off { opacity: 0.36; }
+  #eras { margin-left: 8px; letter-spacing: 0.14em; }
+  .era {
+    font-family: inherit; font-size: 9.5px; letter-spacing: 0.14em; padding: 1px 6px;
+    margin-left: 4px; background: transparent; color: var(--dim);
+    border: 1px solid var(--line); border-radius: 2px; cursor: pointer;
+  }
+  .era:hover { color: var(--paper); }
+  .era.on { color: var(--amber); border-color: var(--amber); font-weight: 700; }
+  .gline.msl .gn, .gline.msl .gv { color: #b7d6ee; }
 
   .cards { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
   .card {
@@ -155,6 +165,9 @@
     filter: drop-shadow(0 1px 1px rgba(8,10,14,0.9));
   }
   #lock path { fill: none; stroke: var(--red); stroke-width: 1.5; }
+  #lock.tracking path { stroke: var(--amber-hi); stroke-dasharray: 10 7; }
+  #lock.locked path { stroke: #8dffb4; stroke-width: 2; }
+  #lock.locked { filter: drop-shadow(0 0 5px rgba(120,255,170,0.75)); }
   #locks { position: absolute; inset: 0; }
   #locks .tk path { fill: none; stroke: #ffb27e; stroke-width: 1.15; }
   #locks .tk.ally path { stroke: #8fc9ff; stroke-width: 1.0; }
@@ -224,6 +237,11 @@
   .grow { display: flex; justify-content: flex-end; gap: 8px; font-size: 10.5px; color: var(--dim); margin-top: 2px; letter-spacing: 0.1em; }
   .grow b { color: var(--hud); font-weight: 700; min-width: 4ch; }
   .grow.empty { opacity: 0.38; }
+  .grow.msl > span { color: #b7d6ee; }
+  .grow.msl.on > span { color: var(--amber-hi); font-weight: 700; }
+  .grow.msl.on b { color: var(--amber-hi); }
+  .hrow .val.ab { color: var(--amber-hi); }
+  body.touch #gunrows .grow.msl { display: none; }
 
   /* own-aircraft damage schematic: top-down silhouette, components colour
      coded green/amber/red as they take hits */
@@ -256,6 +274,14 @@
   }
   #band .who { color: var(--red); font-weight: 700; letter-spacing: 0.18em; }
   #band .sub { color: var(--dim); font-size: 11px; margin-top: 5px; letter-spacing: 0.16em; min-height: 14px; }
+  #band .tac { color: var(--hud); font-size: 10px; margin-top: 3px; letter-spacing: 0.13em; min-height: 12px; white-space: nowrap; }
+  #band .tac:empty { display: none; }
+  #band .tac b { color: var(--amber-hi); font-weight: 700; }
+  #band .tac.lock { color: #8dffb4; font-weight: 700; }
+  #band .tac.warn { color: #ff9a78; font-weight: 700; }
+  body:not(.jet) #bandtac { display: none; }
+  body:not(.jet) .jet-only { display: none !important; }
+  body:not(.jet) .prop-only { display: none !important; }
 
   #teams {
     position: absolute; top: 18px; left: 26px; display: flex; gap: 9px; align-items: baseline;
@@ -273,6 +299,54 @@
   #killfeed .kf.ally { color: #d3eaff; }
   #killfeed .kf.enemy { color: #ffb09a; }
   #killfeed .kf.info { color: var(--amber-hi); }
+
+  /* streak banner: kill-chain announcements mid-screen */
+  #streak {
+    position: absolute; top: 24%; left: 50%; transform: translateX(-50%);
+    font-size: 21px; font-weight: 700; letter-spacing: 0.3em; text-align: center;
+    color: var(--amber-hi); white-space: nowrap; pointer-events: none;
+    text-shadow: 0 1px 2px rgba(8,10,14,0.9);
+  }
+  #streak b { color: var(--red); }
+  #streak.pop { animation: streakpop 2.8s ease-out forwards; }
+  @keyframes streakpop {
+    0% { opacity: 0; transform: translateX(-50%) scale(0.7); }
+    12% { opacity: 1; transform: translateX(-50%) scale(1.12); }
+    22% { transform: translateX(-50%) scale(1); }
+    80% { opacity: 1; }
+    100% { opacity: 0; transform: translateX(-50%) scale(1.04); }
+  }
+  body.cockpit-view #streak { top: 30%; }
+
+  /* FFA scoreboard (hold TAB) */
+  #score {
+    position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    min-width: 380px; padding: 14px 18px 10px;
+    background: rgba(10,12,16,0.88);
+    border: 1px solid var(--line);
+    box-shadow: 0 10px 40px rgba(5,6,9,0.6);
+    pointer-events: none;
+  }
+  #score .sc-head { display: flex; justify-content: space-between; margin-bottom: 8px; }
+  #score .sc-title { font-size: 13px; font-weight: 700; letter-spacing: 0.26em; color: var(--amber); }
+  #score .sc-room { font-size: 9.5px; color: var(--dim); letter-spacing: 0.14em; }
+  #score .sc-cols, #score .sc-row {
+    display: grid; grid-template-columns: 22px 108px 1fr 46px 52px 62px;
+    gap: 6px; align-items: baseline; font-size: 10.5px; letter-spacing: 0.08em;
+  }
+  #score .sc-cols { color: var(--dim); font-size: 8.5px; letter-spacing: 0.16em; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  #score .sc-row { padding: 3px 0; color: var(--paper); }
+  #score .sc-row.me { color: var(--amber-hi); }
+  #score .sc-row .k { font-weight: 700; }
+  #score .sc-row .streak-hot { color: var(--red); font-weight: 700; }
+  #score .sc-row .state-up { color: #9fd4ff; }
+  #score .sc-row .state-down { color: #ff8a72; }
+  #score .sc-foot { margin-top: 8px; font-size: 8.5px; color: var(--dim); letter-spacing: 0.16em; text-align: center; }
+  @media (max-width: 900px) {
+    #score { min-width: 300px; padding: 10px 12px 8px; }
+    #score .sc-cols, #score .sc-row { grid-template-columns: 18px 84px 1fr 38px 44px 54px; font-size: 9.5px; }
+  }
+
   body.cockpit-view #teams { top: 38px; }
   body.cockpit-view #killfeed { top: 38px; }
   @media (max-width: 900px) {
@@ -353,10 +427,11 @@
   }
   #tbtns {
     position: absolute; left: 50%; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-    transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto;
+    transform: translateX(-50%); display: flex; gap: 5px; pointer-events: auto;
+    flex-wrap: wrap; justify-content: center; width: max-content; max-width: calc(100vw - 12px);
   }
   #tbtns button {
-    pointer-events: auto; cursor: pointer; min-height: 42px; padding: 0 13px;
+    pointer-events: auto; cursor: pointer; min-height: 42px; padding: 0 10px;
     font-size: 11px; font-weight: 700; letter-spacing: 0.12em; color: var(--paper);
     background: rgba(11,13,17,0.58); border: 1px solid rgba(233,228,211,0.38);
     border-radius: 4px; text-shadow: 0 1px 2px rgba(8,10,14,0.9);
@@ -382,6 +457,13 @@
   body.touch #band { top: calc(8px + env(safe-area-inset-top, 0px)); }
   body.touch #band .who { font-size: 11px; letter-spacing: 0.12em; }
   body.touch #band .sub { font-size: 9.5px; margin-top: 2px; }
+  body.touch #band .tac { font-size: 8.5px; margin-top: 1px; letter-spacing: 0.08em; min-height: 10px; }
+  body.touch .era { min-height: 26px; padding: 2px 7px; font-size: 9px; }
+  @media (max-width: 420px) {
+    #tbtns { gap: 3px; }
+    #tbtns button { padding: 0 6px; font-size: 9px; letter-spacing: 0.06em; }
+    #tb-gyro { min-width: 0; }
+  }
   body.touch #warn { font-size: 14px; top: 60%; }
   body.touch #paused { pointer-events: auto; }
   body.touch.cockpit-view #stack-l, body.touch.cockpit-view #stack-r { opacity: 0.55; }
@@ -702,10 +784,10 @@
 
 <div id="briefing">
   <div class="bpanel">
-    <div class="op">DOVER SECTOR &middot; 05:40 &middot; 6 JUNE 1944</div>
+    <div class="op" id="briefop">DOVER SECTOR &middot; 05:40 &middot; 6 JUNE 1944</div>
     <h1>IRON SKIES</h1>
     <div class="rule"></div>
-    <div class="lbl">AIRFRAME</div>
+    <div class="lbl">AIRFRAME <span id="eras"></span></div>
     <div id="tabs" class="tabs"></div>
     <div id="cards" class="cards"></div>
     <div class="dhead">
@@ -739,10 +821,12 @@
       <div class="krow desk-only"><span class="k">ZOOM</span><span class="dots"></span><span class="v">HOLD RIGHT MOUSE</span></div>
       <div class="krow desk-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL</span></div>
       <div class="krow desk-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">SPACE / LEFT MOUSE</span></div>
+      <div class="krow desk-only jet-only"><span class="k">MISSILE &middot; TARGET &middot; FLARE &middot; AB</span><span class="dots"></span><span class="v">F &middot; X &middot; Q CYCLE &middot; V &middot; HOLD B</span></div>
       <div class="krow desk-only"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M</span></div>
       <div class="krow touch-only"><span class="k">STEER</span><span class="dots"></span><span class="v">TILT YOUR PHONE LIKE A YOKE (GYRO) &middot; DRAG IF NO GYRO</span></div>
       <div class="krow touch-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">HOLD YOUR FINGER ON THE SCREEN</span></div>
       <div class="krow touch-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">THR &minus; / THR + BUTTONS</span></div>
+      <div class="krow touch-only jet-only"><span class="k">MISSILE &middot; FLARE &middot; AB</span><span class="dots"></span><span class="v">MSL TAP LAUNCH / HOLD CYCLE &middot; FLR &middot; HOLD AB &middot; TGT CYCLES TARGET</span></div>
       <div class="krow touch-only"><span class="k">VIEW &middot; ZOOM &middot; PAUSE</span><span class="dots"></span><span class="v">BUTTONS BELOW &middot; GYRO RE-CENTRES</span></div>
     </div>
     <button id="startbtn" type="button">[ ENTER ]&nbsp; TAKE OFF</button>
@@ -804,6 +888,7 @@
   <div id="band">
     <span class="who" id="bandwho"></span>
     <div class="sub" id="bandsub"></div>
+    <div class="tac" id="bandtac"></div>
   </div>
   <div id="teams">
     <span class="tm" id="teamMode"></span>
@@ -814,10 +899,24 @@
   </div>
   <div id="killfeed"></div>
 
+  <div id="streak" class="hidden"></div>
+
+  <div id="score" class="hidden">
+    <div class="sc-head">
+      <span class="sc-title">FREE-FOR-ALL</span>
+      <span class="sc-room" id="sc-room"></span>
+    </div>
+    <div class="sc-cols">
+      <span class="sc-rank">#</span><span class="sc-pilot">PILOT</span><span class="sc-jet">JET</span><span class="sc-kills">KILLS</span><span class="sc-streak">STREAK</span><span class="sc-state">STATE</span>
+    </div>
+    <div id="sc-rows"></div>
+    <div class="sc-foot">HOLD TAB &mdash; SCOREBOARD</div>
+  </div>
+
   <div id="warn"></div>
   <div id="arrow"></div>
   <div id="vig"></div>
-  <div id="keyhint">HOLD RIGHT MOUSE &mdash; ZOOM &middot; C &mdash; COCKPIT &middot; P &mdash; PAUSE</div>
+  <div id="keyhint">HOLD RIGHT MOUSE &mdash; ZOOM &middot; C &mdash; COCKPIT &middot; P &mdash; PAUSE &middot; F &mdash; MISSILE &middot; V &mdash; FLARE &middot; B &mdash; AFTERBURNER</div>
   <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
   <div id="paused" class="hidden">
     <div class="p1">PAUSED</div>
@@ -829,6 +928,11 @@
       <button id="tb-gyro" type="button">GYRO</button>
       <button id="tb-thr-dn" type="button">THR &minus;</button>
       <button id="tb-thr-up" type="button">THR +</button>
+      <button id="tb-msl" type="button">MSL</button>
+      <button id="tb-flr" type="button">FLR</button>
+      <button id="tb-ab" type="button">AB</button>
+      <button id="tb-tgt" type="button">TGT</button>
+      <button id="tb-score" type="button">RANK</button>
       <button id="tb-zoom" type="button">ZOOM</button>
       <button id="tb-view" type="button">VIEW</button>
       <button id="tb-pause" type="button">II</button>
