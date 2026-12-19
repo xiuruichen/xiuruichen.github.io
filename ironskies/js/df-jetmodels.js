@@ -21,17 +21,29 @@ export function createJetModels(THREE, basePath = './models/jets/') {
   };
   const IDS = Object.keys(mounts), cache = new Map();
   const glass = new THREE.MeshPhongMaterial({
-    color:0x16334c, emissive:0x071b29, shininess:42, specular:0xd5f2ff,
+    color:0x101722, emissive:0x030910, shininess:88, specular:0xd5f2ff,
     side:THREE.DoubleSide,
   });
   glass.onBeforeCompile = shader => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
       float fresnel = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
-      outgoingLight += vec3(.18, .4, .59) * (fresnel + .21 * max(normal.y, 0.0));
+      vec3 ray=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+      vec3 sky=mix(vec3(.028,.043,.058),vec3(.18,.29,.42),smoothstep(-.12,.11,ray.y));
+      sky+=vec3(.27,.24,.16)*exp(-abs(ray.y)*9.);
+      outgoingLight=outgoingLight*.47+sky*(.25+fresnel*.66)+vec3(.16,.095,.025)*fresnel;
       #include <opaque_fragment>`);
   };
   // Paint directly in airframe UV space, so markings follow wing sweep,
   // dihedral and control surfaces without floating geometry or depth fights.
+  // A shared, seeded grain tile at three scales for paint, grime and streaks.
+  const grain=document.createElement('canvas');grain.width=grain.height=256;
+  const gc=grain.getContext('2d'),pixels=gc.createImageData(256,256);
+  let seed=173;
+  for(let i=0;i<pixels.data.length;i+=4){
+    seed=Math.imul(seed,1664525)+1013904223|0;
+    pixels.data[i]=pixels.data[i+1]=pixels.data[i+2]=seed>>>24;pixels.data[i+3]=255;
+  }
+  gc.putImageData(pixels,0,0);
   function paint(geo, nation, markingZ,id) {
     const c = document.createElement('canvas'); c.width = c.height = 1024;
     const x = c.getContext('2d');
@@ -55,12 +67,60 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     };
     for(const sign of [-1,1]) {
       x.save(); x.scale(sign,1);
-      x.strokeStyle='#a8b2be'; x.lineWidth=1.5;
-      for (const d of [-6,0,132]) {
-        x.beginPath(); x.moveTo(65,-125+d); x.lineTo(445,135+d); x.lineTo(445,270+d); x.stroke();
+      // Follow the actual leading and trailing edges, including delta wings.
+      const edge=new Array(513).fill(null);
+      for(let i=0;i<p.count;i+=3){
+        for(let k=0;k<3;k++){
+          const j=i+k,l=i+(k+1)%3;
+          const a=sign*p.getX(j)*1024/size.x,b=sign*p.getX(l)*1024/size.x;
+          if(b<=a)continue;
+          for(let u=Math.max(0,Math.ceil(a));u<=Math.min(512,b);u++){
+            const v=(p.getZ(j)+(p.getZ(l)-p.getZ(j))*(u-a)/(b-a))*1024/size.z;
+            if(v>323 && u<325)continue;
+            const r=edge[u] ||= [v,v];r[0]=Math.min(v,r[0]);r[1]=Math.max(v,r[1]);
+          }
+        }
       }
-      x.strokeRect(38,65,38,200); x.strokeRect(38,273,38,42);
-      x.fillStyle='#bac6ce'; x.fillRect(470,-30,8,330); x.fillRect(483,-30,4,330);
+      const trace=(a,b,t,back=false)=>{
+        for(let j=a;j<=b;j+=2){
+          const u=back?b+a-j:j,r=edge[u];if(r)x.lineTo(u,r[0]+(r[1]-r[0])*t);
+        }
+      };
+      x.lineJoin='round';
+      for(const [from,to] of [[144,224],[224,316],[316,408],[408,512]]){
+        for(const [start,end] of [[0,.1],[.1,.54],[.54,.78],[.78,1]]){
+          x.beginPath();trace(from,to,start);trace(from,to,end,true);x.closePath();
+          x.fillStyle=start===0?'#faf9f4':start===.78?'#b7bdc4':((from+Math.floor(start*20))%3?'#e4e7e9':'#cfd5db');
+          x.fill();x.strokeStyle='#6e7783';x.lineWidth=start===.78?2:1.2;x.stroke();
+          x.setLineDash([1.7,7]);x.translate(0,3);x.strokeStyle='#60656c';x.lineWidth=1.7;x.stroke();
+          x.translate(0,-3);x.setLineDash([]);
+        }
+      }
+      const duct=Math.max(24,mounts[id][1]*1024/size.x);
+      const stripe=x.createLinearGradient(0,0,duct+61,0);
+      for(const [u,c] of [[0,'#68717c'],[.3,'#b6c0cc'],[.63,'#ffffff'],[.92,'#8a94a0'],[1,'#e5e6ea']])stripe.addColorStop(u,c);
+      x.fillStyle=stripe;x.fillRect(0,-35,duct+61,536);
+      for(let i=0;i<6;i++){
+        const z=-38+i*72;
+        x.beginPath();x.moveTo(0,z);x.lineTo(duct+18,z);x.lineTo(duct+50,z+13);
+        x.strokeStyle='#59626d';x.lineWidth=1.4;x.stroke();
+        x.fillStyle='#34404a';for(let j=3;j<duct+15;j+=8)x.fillRect(j,z+3,2,2);
+      }
+      for(const z of [-132,63,288]){
+        x.strokeStyle='#545d63';x.lineWidth=1.6;x.strokeRect(duct+11,z,28,55);
+        for(let j=0;j<9;j++){
+          x.fillStyle='#414b56';x.fillRect(duct+15,z+5+j*5,20,3);
+          x.fillStyle='#fff';x.fillRect(duct+15,z+8+j*5,20,1);
+        }
+      }
+      x.fillStyle='#737d83';x.fillRect(465,80,7,174);
+      // Recessed      // Hinge lines and anti-erosion strips on aft control surfaces.
+      if(['f22a','f35a','f35b','f35a_jp','fa18e','su57','su35s','j20','f15j','f2a'].includes(id)){
+        x.beginPath();x.moveTo(138,350);x.lineTo(346,418);x.lineTo(346,505);x.lineTo(138,477);x.closePath();
+        x.fillStyle='#bec7cd';x.fill();x.strokeStyle='#656b70';x.lineWidth=2.2;x.stroke();
+        x.beginPath();x.moveTo(235,327);x.lineTo(228,480);x.stroke();
+        x.fillStyle='#68727e';for(let j=350;j<480;j+=8)x.fillRect(239,j,2,2);
+      }
       // Recessed panel seams, turbine access panels and heat-stained nozzle petals.
       x.save();
       x.strokeStyle='#adb5c0';x.lineWidth=1.2;
@@ -85,6 +145,7 @@ export function createJetModels(THREE, basePath = './models/jets/') {
         x.fillStyle='#47495670';x.fillRect(j,436,2,76);
       }
       x.restore();
+      x.globalAlpha=.63;
       x.translate(302,markingZ*1024); x.scale(1,size.x/size.z);
       if (nation==='us') {
         x.fillStyle='#525e70'; x.fillRect(-66,-13,132,26);
@@ -117,11 +178,21 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     for(const u of [336,529,720]){
       a.beginPath();a.moveTo(u,0);a.lineTo(u+125,256);a.stroke();
     }
-    a.fillStyle='#687582';
+    a.fillStyle='#475261';a.fillRect(0,18,1024,29);
+    a.fillStyle='#c4c8c8';a.fillRect(0,51,1024,4);
+    for(let u=15;u<1024;u+=9)for(const v of [68,181,211])a.fillRect(u,v,2,2);
+    a.fillStyle='#475261';
     a.fillRect(0,27,1024,11);a.fillRect(0,43,1024,4);
     a.font='bold 53px monospace';a.fillText(nation.toUpperCase(),474,131);
     a.font='bold 26px monospace';a.fillText(String(207+IDS.indexOf(id)*17),491,167);
     a.fillStyle='#ffedb6';a.fillRect(568,196,84,7);a.restore();
+    a.save();
+    a.globalCompositeOperation='multiply';
+    for(const [w,h,alpha] of [[256,256,.17],[1024,1280,.14],[512,4096,.10]]){
+      a.globalAlpha=alpha;
+      for(let u=0;u<1024;u+=w)for(let v=0;v<1280;v+=h)a.drawImage(grain,u,v,w,h);
+    }
+    a.restore();
     const normal=geo.attributes.normal;
     for(let i=0;i<p.count;i+=3){
       const h=(p.getY(i)+p.getY(i+1)+p.getY(i+2))/3;
@@ -134,7 +205,15 @@ export function createJetModels(THREE, basePath = './models/jets/') {
       }
     }
     const map = new THREE.CanvasTexture(atlas); map.flipY=false; map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
-    return new THREE.MeshPhongMaterial({map,vertexColors:true,shininess:28,specular:0x535d68,side:THREE.DoubleSide});
+    const material=new THREE.MeshPhongMaterial({map,bumpMap:map,bumpScale:.009,
+      vertexColors:true,shininess:14,specular:0x282a2d,side:THREE.DoubleSide});
+    material.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+        float rim=pow(1.-clamp(dot(normal,normalize(vViewPosition)),0.,1.),4.);
+        outgoingLight=outgoingLight*1.48+vec3(.065,.083,.105)*rim*diffuseColor.g*3.;
+        #include <opaque_fragment>`);
+    };
+    return material;
   }
 
   // Cluster vertices in model space once per airframe. The small mesh
@@ -288,7 +367,7 @@ export function createJetModels(THREE, basePath = './models/jets/') {
   async function preload(onLoad) {
     await Promise.allSettled(IDS.map(async id=>{
       try {
-        const res=await fetch(basePath+id+'.baked.glb?v=visor1');
+        const res=await fetch(basePath+id+'.baked.glb?v=storm2');
         if(!res.ok) throw Error('HTTP '+res.status);
         cache.set(id,parse(await res.arrayBuffer(),id));
         onLoad(id);

@@ -371,6 +371,7 @@
     border-bottom: 13px solid var(--red);
     filter: drop-shadow(0 1px 1px rgba(8,10,14,0.95));
   }
+  #stress {position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,transparent 27%,rgba(7,12,17,.36) 60%,#030509 98%)}
   #vig {
     position: absolute; inset: 0; opacity: 0;
     background: radial-gradient(ellipse at center, rgba(226,85,63,0) 42%, rgba(226,85,63,0.55) 100%);
@@ -1043,7 +1044,7 @@
 
   <div id="warn"></div>
   <div id="arrow"></div>
-  <div id="vig"></div>
+  <div id="stress"></div><div id="vig"></div>
   <div id="keyhint">RMB ZOOM &middot; C VIEW &middot; P MENU &middot; TAB SCORES <span class="jet-only">&middot; F MISSILE · G SALVO · Q CYCLE · X TARGET · T TURN · V DECOYS · B BOOST</span></div>
   <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
   <div id="paused" class="hidden">
@@ -1105,6 +1106,6 @@
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
-<script type="module" src="./js/dogfight.js?v=visor1"></script>
+<script type="module" src="./js/dogfight.js?v=storm2"></script>
 </body>
 </html>

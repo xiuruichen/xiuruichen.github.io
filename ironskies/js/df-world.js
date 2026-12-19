@@ -1,5 +1,5 @@
 /* Iron Skies — sound, materials, sky/sea/islands world and FX pools. */
-import {environment,groundMaterials,cloudBanks,ridge,island} from './df-environment.js?v=visor1';
+import {environment,groundMaterials,cloudBanks,ridge,island} from './df-environment.js?v=storm2';
 import { mergeByMaterial } from './df-batch.js';
 
 export function createWorldKit(THREE) {
@@ -326,7 +326,7 @@ const SFX = (() => {
     noiseHit(t,.68,'bandpass',1230,100,.8,.46*near);
     f.frequency.value = 220 + 420 * (1 - near);
     const g = ctx.createGain();
-    g.gain.setValueAtTime(0.24 + 0.3 * near, t);
+    g.gain.setValueAtTime(0.54 * near, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
     s.connect(f).connect(g).connect(fxBus);
     s.start(t, rnd(0, 1));
@@ -378,6 +378,23 @@ const SFX = (() => {
     else if(level===2){pulse(0,990,.145,.10);pulse(.155,990,.145,.1);}
     else {pulse(0,1450,.15,.17);pulse(.12,level===4?2080:1120,.14,.16);}
   }
+  function atmos(type,k) {
+    if(!ctx||muted||k<=0)return;
+    const t=ctx.currentTime;
+    if(type==='thunder'){
+      noiseHit(t,1.1,'lowpass',620,95,.93,.54);
+      noiseHit(t+.14,4.8,'lowpass',186,47,1.2,.53);
+      noiseHit(t+.51,3.4,'lowpass',290,90,.78,.25);
+    }else if(type==='rain'){
+      noiseHit(t,.94,'highpass',2800,1300,.53,.047*k);
+    }else if(type==='pulse'){
+      toneHit(t,'sine',83,43,.16,k*.28);
+      toneHit(t+.134,'sine',67,39,.21,k*.19);
+    }else{
+      noiseHit(t,.77,'bandpass',750,1210,.95,.19*k);
+      noiseHit(t+.65,1.01,'bandpass',920,385,.89,.24*k);
+    }
+  }
   function abKick() {
     if (!ctx || muted) return;
     const t = ctx.currentTime;
@@ -387,7 +404,7 @@ const SFX = (() => {
 
   return {
     ensure, startBed, setMuted, setMix, engine, gunTick, botGun, ding, warn, hot, overheat, overheatTick, cool, hitTick, hit, stall, boom,
-    missile, flare, lock, rwr, abKick, flyby, idle, switchSound,
+    atmos, missile, flare, lock, rwr, abKick, flyby, idle, switchSound,
     get status(){return muted?'muted':ctx?.state||'off';},
     get muted() { return muted; },
   };
@@ -439,17 +456,50 @@ const MAT = {
   lamp: new THREE.MeshBasicMaterial({ color: 0xffe2a0 }),
 };
 
-// smoke instances carry their own fade in a per-instance opacity attribute so
-// the pool keeps the soft alpha fade of the old per-mesh material
-MAT.smoke.onBeforeCompile = (shader) => {
-  shader.vertexShader = shader.vertexShader
-    .replace('#include <common>', '#include <common>\nattribute float aOpacity;\nvarying float vSmokeOpacity;')
-    .replace('#include <begin_vertex>', '#include <begin_vertex>\n  vSmokeOpacity = aOpacity;');
-  shader.fragmentShader = shader.fragmentShader
-    .replace('#include <common>', '#include <common>\nvarying float vSmokeOpacity;')
-    .replace('#include <opaque_fragment>', '  diffuseColor.a *= vSmokeOpacity;\n#include <opaque_fragment>');
-};
-MAT.smoke.customProgramCacheKey = () => 'iron-skies-smoke';
+// One instanced draw for tumbling soot, hot gas and cold sea spray.
+MAT.smoke=new THREE.ShaderMaterial({
+  transparent:true,depthWrite:false,
+  vertexShader:`
+    attribute float aOpacity;
+    varying vec2 tc;
+    varying float density,kind,depth;
+    void main(){
+      vec4 eye=modelViewMatrix*instanceMatrix[3];
+      depth=-eye.z;
+      float size=length(instanceMatrix[0].xyz);
+      kind=floor(aOpacity*.5);density=aOpacity-kind*2.;
+      vec2 axis=instanceMatrix[0].xy;
+      axis/=max(.0001,length(axis));
+      tc=mat2(axis.x,-axis.y,axis.y,axis.x)*position.xy;
+      eye.xy+=position.xy*size*1.65;
+      gl_Position=projectionMatrix*eye;
+    }`,
+  fragmentShader:`
+    varying vec2 tc;
+    varying float density,kind,depth;
+    float hash(vec2 v){
+      vec3 p=fract(v.xyx*vec3(.1031,.103,.0973));
+      p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+    }
+    float noiseAt(vec2 p){
+      vec2 a=floor(p),b=fract(p);b=b*b*(3.-2.*b);
+      return mix(mix(hash(a),hash(a+vec2(1.,0.)),b.x),mix(hash(a+vec2(0.,1.)),hash(a+1.),b.x),b.y);
+    }
+    void main(){
+      vec2 uv=tc*3.+density*2.;
+      float n=noiseAt(uv)*.57+noiseAt(uv*2.46)*.28+noiseAt(uv*6.)*.15;
+      float r=length(tc)+(.5-n)*.62;
+      float alpha=(1.-smoothstep(.16,.91,r))*density*smoothstep(1.,5.,depth)*(1.-smoothstep(3000.,9000.,depth));
+      vec3 col=vec3(.052,.063,.078)*(.52+n);
+      if(kind>1.5)col=vec3(.75,.87,.96)*(.52+n);
+      else if(kind>.5){
+        float hot=smoothstep(.74,1.,density)*smoothstep(.26,.67,n);
+        col=mix(col*.34,vec3(2.6,.19+hot*.56,.027+hot*.07),hot);
+      }
+      gl_FragColor=vec4(col,alpha*(kind>.5?.92:.51));
+      #include <colorspace_fragment>
+    }`
+});
 
 function box(w, h, d, mat, x = 0, y = 0, z = 0) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
@@ -712,7 +762,7 @@ function writeSmoke(pool, s) {
   _ip.set(s.x, s.y, s.z); _ie.set(s.rx, s.ry, s.rz); _iq.setFromEuler(_ie); _is.setScalar(s.size);
   _im.compose(_ip, _iq, _is);
   pool.smokeInst.setMatrixAt(s.idx, _im);
-  pool.smokeOpacity.array[s.idx] = s.op;
+  pool.smokeOpacity.array[s.idx] = s.op+2*s.kind;
 }
 function writeSpark(pool, s) {
   _ip.set(s.x, s.y, s.z); _ie.set(s.rx, s.ry, 0); _iq.setFromEuler(_ie); _is.set(1, 1, 1);
@@ -724,7 +774,7 @@ function makePools(scene) {
   const Z = zeroMatrix();
   // --- smoke: one instanced mesh, per-instance opacity in aOpacity
   const SMOKE_N = 220, smokes = [];
-  const smokeGeo = new THREE.IcosahedronGeometry(1, 1);
+  const smokeGeo = new THREE.PlaneGeometry(2,2);
   const smokeOpacity = new THREE.InstancedBufferAttribute(new Float32Array(SMOKE_N), 1);
   smokeOpacity.setUsage(THREE.DynamicDrawUsage);
   smokeGeo.setAttribute('aOpacity', smokeOpacity);
@@ -856,7 +906,7 @@ function updateDebris(pool, dt) {
   if (dirty) pool.debrisInst.instanceMatrix.needsUpdate = true;
 }
 
-function emitSmoke(pool, x, y, z, big) {
+function emitSmoke(pool, x, y, z, big, kind=0, velocity=null) {
   for (const s of pool.smokes) {
     if (s.t < s.life) continue;
     s.t = 0;
@@ -867,7 +917,10 @@ function emitSmoke(pool, x, y, z, big) {
     s.vy = rnd(1.2, 2.6) * (big ? 2.1 : 1);
     s.vx = rnd(-1, 1);
     s.vz = rnd(-1, 1);
-    s.grow = big ? 2.2 : 1.3;
+    s.kind=kind;
+    if(velocity){s.vx+=velocity.x*.27;s.vy+=velocity.y*.27;s.vz+=velocity.z*.27;}
+    if(kind===2){s.vx=rnd(-17,17);s.vz=rnd(-17,17);s.vy=rnd(13,36);s.life=2.3;}
+    s.grow = kind===2?5:big ? 3.6 : 1.3;
     s.spin = rnd(-1, 1);
     s.op = 1;
     writeSmoke(pool, s);
@@ -895,6 +948,8 @@ function updateSmokes(pool, dt) {
       dirty = true;
       continue;
     }
+    if(s.kind===2)s.vy-=9.81*dt;
+    else if(s.kind===1){const k=Math.exp(-3*dt);s.vx*=k;s.vz*=k;s.vy=6+(s.vy-6)*k;}
     s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
     s.size += s.grow * dt;
     s.ry += s.spin * dt;
@@ -945,7 +1000,7 @@ function updateSparks(pool, dt) {
       continue;
     }
     s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
-    s.vy -= 34 * dt;
+    s.vy -= 9.81 * dt;
     s.rx += 9 * dt; s.ry += 7 * dt;
     writeSpark(pool, s);
     count = s.idx+1;

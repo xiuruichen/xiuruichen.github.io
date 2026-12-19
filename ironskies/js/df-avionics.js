@@ -27,13 +27,16 @@ let previous='',lastGeo;
 const display=byId('damageMap').getContext('2d');
 const pixels=display.createImageData(264,212);
 export function damageMap(p,frac) {
-  const geo=p.mesh?.userData.bodyMesh?.geometry;
+  const geo=p.mesh?.userData.whole||p.mesh?.userData.bodyMesh?.geometry;
   byId('dmg').classList.toggle('mapped',!!geo);
   if(!geo){
     if(lastGeo) {byId('mapTitle').textContent='AIRFRAME';lastGeo=null;}
     return;
   }
   const hp=ids.map(id=>Math.round(100*(id==='hull'?p.hullFrac:frac(p,id))));
+  if(p.fracture&1)hp[8]=0;
+  if(p.fracture&2)hp[9]=0;
+  if(p.fracture&4)hp[7]=0;
   const key=hp.join('/');
   if(previous===key && geo===lastGeo)return;
   previous=key;lastGeo=geo;

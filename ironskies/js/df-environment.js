@@ -30,7 +30,7 @@ function weather(T){
 }
 export function environment(T,scene,map){
   const uniforms={
-    isles:{value:map.islands.map(o=>new T.Vector4(o.x,o.z,o.w*.5,o.d*.5))},
+    flash:{value:0},cover:{value:0},extinction:{value:.000042},isles:{value:map.islands.map(o=>new T.Vector4(o.x,o.z,o.w*.5,o.d*.5))},
     skyTop:{value:new T.Color(map.sky.top)},haze:{value:new T.Color(map.sky.horizon)},
     lightDir:{value:new T.Vector3(...map.sky.sunDir).normalize()},sunlight:{value:new T.Color(map.sky.sunCol)},
     seaTint:{value:new T.Color(map.sea[0])},cloudBase:{value:map.name.includes('DESERT')?.62:.535},
@@ -39,7 +39,7 @@ export function environment(T,scene,map){
   const shared=`
     varying vec3 pos;
     uniform vec3 skyTop,haze,lightDir,sunlight,seaTint;
-    uniform float seconds,cloudBase;
+    uniform float seconds,cloudBase,cover,extinction,flash;
     uniform sampler2D field;
     uniform vec4 isles[4];
     vec3 skyColor(vec3 v){
@@ -74,8 +74,11 @@ export function environment(T,scene,map){
         float shade=density(uv+lightDir.xz*.009);
         float edge=clamp(.64+4.8*(p-shade)-1.35*(p-.5),0.,1.);
         vec3 lit=mix(vec3(.245,.321,.43),vec3(1.,.99,.96),edge);
+        lit*=1.-cover*.83;
+        lit+=vec3(.23,.28,.37)*flash;
         lit+=sunlight*.22*pow(max(0.,dot(v,lightDir)),10.);
         col=mix(col,lit,cloud*.94);
+        col=mix(col,haze,cover*.68*(1.-smoothstep(.0,.32,v.y)));
       }
     `+end
   }));
@@ -91,7 +94,7 @@ export function environment(T,scene,map){
         vec2 waves=texture2D(field,p*vec2(.001,.0031)+t).rg-.5;
         waves+=.51*(texture2D(field,p.yx*vec2(.009,.004)-t*1.7).gr-.5);
         waves+=.82*(texture2D(field,p*vec2(.00024,.00063)+t*.21).rg-.5);
-        vec3 n=normalize(vec3(waves.x*.42,1.,waves.y*.48));
+        vec3 n=normalize(vec3(waves.x*(.42+cover*.47),1.,waves.y*(.48+cover*.51)));
         float facing=clamp(dot(n,view),0.,1.);
         vec3 reflection=reflect(-view,n);
         float sun=max(dot(reflection,lightDir),0.);
@@ -111,7 +114,7 @@ export function environment(T,scene,map){
         col+=sunlight*(pow(sun,240.)*.62+pow(sun,1500.)*1.8);
         col+=vec3(.28,.38,.42)*smoothstep(.48,.71,waves.y+waves.x*.36);
         col*=.86+.14*smoothstep(.42,.65,broad.x);
-        col=mix(col,haze,1.-exp(-.000042*path));
+        col=mix(col,haze,1.-exp(-extinction*path));
       `+end
   }));
   scene.add(sea);
@@ -139,7 +142,7 @@ export function groundMaterials(T,materials) {
 export function cloudBanks(T,matrices){
   const geo=new T.PlaneGeometry(2,2);
   const material=new T.ShaderMaterial({
-    transparent:true,depthWrite:false,uniforms:{field:{value:weather(T)}},
+    transparent:true,depthWrite:false,uniforms:{cover:{value:0},field:{value:weather(T)}},
     vertexShader:`
       varying vec2 tc;varying float dist;
       void main(){
@@ -155,14 +158,14 @@ export function cloudBanks(T,matrices){
       }
     `,
     fragmentShader:`
-      uniform sampler2D field;
+      uniform float cover;uniform sampler2D field;
       varying vec2 tc;varying float dist;
       void main(){
         vec2 a=texture2D(field,tc*.38+.5).rg;
         float d=length(tc*vec2(.92,1.14))+.43*(a.x-.5)+.19*(a.y-.5);
         float alpha=(1.-smoothstep(.42,.84,d))*.61*smoothstep(70.,600.,dist);
         vec3 lit=mix(vec3(.27,.35,.43),vec3(.99,.985,.96),smoothstep(-.56,.4,tc.y+.65*(a.g-.5)));
-        gl_FragColor=vec4(lit,alpha);
+        gl_FragColor=vec4(lit*(1.-cover*.78),alpha);
         #include <colorspace_fragment>
       }
     `

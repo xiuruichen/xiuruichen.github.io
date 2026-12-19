@@ -1,18 +1,20 @@
+import {weatherSystem} from './df-weather.js?v=storm2';
+import {breakup} from './df-breakup.js?v=storm2';
 /* Iron Skies | modern and classic air combat */
-import {createJetDeck,drawVisor} from './df-deck.js?v=visor1';
-import {receiver,damageMap} from './df-avionics.js?v=visor1';
+import {createJetDeck,drawVisor} from './df-deck.js?v=storm2';
+import {receiver,damageMap} from './df-avionics.js?v=storm2';
 import * as THREE from 'three';
 import {
   PLANES, PLANE_ORDER, NATIONS, NATION_ORDER, GUNS, MISSILES,
   planesOf, planesOfEra, nationHasEra, tuneFor, powerHp, jetSpeedKmh, opponentOrder,
-} from './df-data.js?v=visor1';
-import { createFlight } from './df-flight.js?v=visor1';
+} from './df-data.js?v=storm2';
+import { createFlight } from './df-flight.js?v=storm2';
 import { createModels } from './df-models.js';
-import { createJetModels } from './df-jetmodels.js?v=visor1';
-import { createWorldKit } from './df-world.js?v=visor1';
-import { createCockpit } from './df-cockpit.js?v=visor1';
+import { createJetModels } from './df-jetmodels.js?v=storm2';
+import { createWorldKit } from './df-world.js?v=storm2';
+import { createCockpit } from './df-cockpit.js?v=storm2';
 import { createAI } from './df-ai.js';
-import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=visor1';
+import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=storm2';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -155,6 +157,7 @@ fill.position.set(-3,5,-6); scene.add(fill);
 const hemi = new THREE.HemisphereLight(0xd4e7ff, 0x586174, 1.1);
 hemi.layers.enable(1);
 scene.add(hemi);
+let solarGlow;
 {
   const c = document.createElement('canvas');
   c.width = c.height = 256;
@@ -173,18 +176,21 @@ scene.add(hemi);
   }));
   sprite.position.copy(SUN_DIR).multiplyScalar(26000);
   sprite.scale.setScalar(3400);
-  scene.add(sprite);
+  solarGlow=sprite;scene.add(sprite);
 }
 
 let world = buildWorld(scene, 'channel');
 const pools = makePools(scene);
+const weather=weatherSystem(THREE,scene,camera,sun,hemi,fill,solarGlow,SFX);
 pools.ground = (x, y, z) => {
-  if (y > 360) return false;
-  for (const c of world.colliders) {
-    if (Math.abs(x - c.x) < c.hx && Math.abs(z - c.z) < c.hz && y < c.top + 2) return true;
-  }
+  if(y>1050)return false;
+  for(const c of world.colliders)if(Math.abs(x-c.x)<c.hx && Math.abs(z-c.z)<c.hz &&
+    y<(c.heightAt?c.heightAt(x-c.x,z-c.z):c.top)+2)return true;
   return false;
 };
+const fragments=breakup(THREE,scene,(x,y,z)=>y<.4||pools.ground(x,y,z),p=>{
+  if(p.distanceToSquared(camera.position)<2000**2)emitSmoke(pools,p.x,p.y,p.z,false);
+});
 
 /* --------------------------------------------------------------- arena maps */
 // Room codes hash deterministically to an arena; solo sorties fly THE CHANNEL.
@@ -334,6 +340,7 @@ function makeComponents(e) {
     c[id] = { hp: mx, max: mx };
     st[id] = 'ok';
   }
+  fragments.set(e,0,false);
   e.comp = c;
   e.compState = st;
   e.tuneEff = null;
@@ -416,6 +423,7 @@ function effTune(e) {
   const dragMul = 1 + 0.85 * ((1 - fL) + (1 - fR)) + 0.35 * (1 - fT) + 0.45 * (1 - fE) + 0.30 * (1 - fC);
   const gMul = (0.60 + 0.40 * Math.min(fL, fR)) * (0.72 + 0.28 * fP);
   const E = Object.assign({}, T, {
+    wingArea:T.wingArea*(1-.115*((e.fracture&1)+((e.fracture>>1)&1))),
     power: T.power * eng,
     staticThrust: T.staticThrust * Math.sqrt(eng),
     CD0: T.CD0 * dragMul,
@@ -440,6 +448,13 @@ function effTune(e) {
 // Apply the state transition after a component is hit: invalidates the
 // effective tune, jams damaged guns, lights engine fires, raises HUD alerts.
 function applyComponentState(e, init) {
+  if(!init&&e.tune.jet){
+    const mask=(compFrac(e,'wingL')<.37?1:0)|(compFrac(e,'wingR')<.37?2:0)|(compFrac(e,'tail')<.26?4:0);
+    if(mask & ~e.fracture){
+      fragments.set(e,mask|e.fracture);
+      if(e===player){game.shake=1;SFX.hit();feedAdd(mask&4?'STABILIZER LOST':'OUTER WING LOST','enemy');}
+    }
+  }
   if (!e.comp || !e.compState) return;
   const prev = e.compState;
   let alert = '';
@@ -473,7 +488,7 @@ function applyDamageEffects(e, dt) {
   if (!e.comp) return;
   const bias = compFrac(e, 'wingR') - compFrac(e, 'wingL');
   if (Math.abs(bias) > 0.03) {
-    e.quat.multiply(_qRoll.setFromAxisAngle(ROLL_AXIS, bias * 0.62 * dt));
+    e.quat.multiply(_qRoll.setFromAxisAngle(ROLL_AXIS, -bias * (.16+.59*Math.min(1.6,e.speed/220)) * dt));
     e.quat.multiply(_qStall.setFromAxisAngle(Y_AXIS, -bias * 0.14 * dt));
     e.quat.normalize();
   }
@@ -1911,9 +1926,11 @@ function aiCountermeasures(dt) {
 function explodeAt(pos, big) {
   burstSparks(pools, pos, big ? 26 : 8);
   for (let i = 0; i < (big ? 9 : 3); i++) {
-    emitSmoke(pools, pos.x + rnd(-4, 4), pos.y + rnd(-2, 4), pos.z + rnd(-4, 4), true);
+    emitSmoke(pools, pos.x + rnd(-4, 4), pos.y + rnd(-2, 4), pos.z + rnd(-4, 4), true,1);
   }
-  SFX.boom(big ? 1 : 0.4);
+  const distance=camera.position.distanceTo(pos);
+  if(distance<230 && game.phase==='fly')game.shake=Math.max(game.shake,(1-distance/230)*(big?.91:.36));
+  SFX.boom((big?1:.4)*Math.min(1,440/Math.max(1,distance)));
 }
 
 function enemiesAllDown() {
@@ -1942,6 +1959,12 @@ function partColor(spec) {
 // get the wreck's inherited velocity plus their own outward kick and tumble
 // down to the sea on their own.
 function shedParts(e, cause) {
+  if(e.mesh?.userData.baked){
+    const wing=e.wingLost<0?1:e.wingLost>0?2:(e.fracture&3)|| (e.pos.x<0?1:2);
+    fragments.set(e,e.fracture|wing|(cause==='missile'?4:0));
+    burstSparks(pools,e.pos,7);
+    return;
+  }
   const span = e.tune.span, len = e.tune.spec.length;
   const side = e.wingLost || (Math.random() < 0.5 ? -1 : 1);
   const part = (lx, ly, lz, sx, sy, sz, col, kick, up, spin) => {
@@ -2109,7 +2132,10 @@ function splashPlane(p, big, how) {
   const sea = how !== 'ground';
   const y = sea ? 2 : Math.max(2, p.pos.y);
   explodeAt(_hitPos.set(p.pos.x, y, p.pos.z), big);
-  if (sea) p.pos.y = 2;
+  if (sea){
+    p.pos.y = 2;
+    for(let i=0;i<19;i++)emitSmoke(pools,p.pos.x,2,p.pos.z,true,2);
+  }
   for (let i = 0; i < 3; i++) emitSmoke(pools, p.pos.x + rnd(-5, 5), y + rnd(0, 5), p.pos.z + rnd(-5, 5), true);
   p.wreck = null;
 }
@@ -2346,6 +2372,8 @@ function setupRound() {
     }
   }
 
+  fragments.clear();
+  weather.set(weather.choose(game.mp?mp.roomId:'',mp.heat,world.mapId));
   game.time = 0; game.launches = 0; game.rounds = 0; game.hits = 0; game.taken = 0; game.dmgTaken = 0;
   player.streak = 0; player.streakBest = 0; game.scoreRefT = -9;
   mp.lastHitBy = null; mp.lastHitCause = '';
@@ -2429,6 +2457,7 @@ function startGame() {
 function enterBrief() {
   gate.visible = false; nextSupply = nextSweep = 0;
   SFX.idle();
+  fragments.clear();
   game.phase = 'brief'; game.paused = false; game.endShown = false;
   game.mp = false; mpPendingStart = false; game.mpRespawnAt = 0;
   mpRoundClear();
@@ -2495,7 +2524,7 @@ function endGame(win, why) {
     for (const [id,c] of contributors) {
       if (by && id!==by && endNow-c.at<12000 && c.damage>=player.hullMax*.08) helpers.push(id);
     }
-    game.loss = {by,cause:mp.lastHitCause || 'shot',helpers,bounty,round:mp.heat,life:lifeId};
+    game.loss = {by,parts:player.fracture,cause:mp.lastHitCause || 'shot',helpers,bounty,round:mp.heat,life:lifeId};
     mp.sendEv({k:'down', ...game.loss});
     mp.lastHitBy = null; mp.lastHitCause = '';
     game.focus = null;
@@ -2806,6 +2835,7 @@ function stepAIPlane(e, dt) {
   });
   e.thinkFire = dec.fire;
   e.firing = dec.fire;
+  weather.buffet(e,dt);
   stepFlight(e, dec, Te, dt);
   applyDamageEffects(e, dt);
   const g = updateGuns(e, dec.fire, dt);
@@ -2921,6 +2951,7 @@ function updateFly(dt) {
   if ((!keys.KeyH && game.targetHold <= 0) || !missileTargetable(game.hudTarget)) pickHudTarget(false);
 
   const input = readPlayerInput(dt);
+  weather.buffet(player,dt);
   stepFlight(player, input, effTune(player), dt);
   if (player.burn && !player._abWas) {
     SFX.abKick();
@@ -3002,13 +3033,13 @@ function updateFly(dt) {
       if(!missileTargetable(e))continue;
       const d=e.pos.distanceToSquared(player.pos);
       if(d<420*420 && !e.passing && _tmpB.subVectors(player.vel,e.vel).lengthSq()>130**2){
-        e.passing=true;
+        e.passing=true;game.shake=Math.max(game.shake,.16);
         SFX.flyby(_tmpB.subVectors(e.pos,player.pos).dot(_camRight)>0?.9:-.9,.82);
       }
       if(d>800*800)e.passing=false;
     }
     for(const m of activeMissiles)if(m.team!==player.team && !m.whizz && m.pos.distanceToSquared(player.pos)<340*340){
-      m.whizz=true;
+      m.whizz=true;game.shake=Math.max(game.shake,.26);
       SFX.flyby(_tmpB.subVectors(m.pos,player.pos).dot(_camRight)>0?.8:-.8,1,true);
     }
   }
@@ -3030,33 +3061,41 @@ function updateFly(dt) {
 // Nothing disappears in mid-air; parts already torn off fall separately.
 const _wq = new THREE.Quaternion(), _wAxis = new THREE.Vector3();
 function initWreck(e) {
-  const w = e.wreck || (e.wreck = { omega: new THREE.Vector3(), drag: 0.022 });
-  w.omega.set(rnd(0.45, 1.2), rnd(-0.75, 0.75), rnd(-1.9, 1.9) + (e.wingLost || 0) * 2.8);
-  w.drag = 0.022;
-  // engine gone and the wing stalls: the nose drops into a steep dive and
-  // the wreck falls away, no matter how steeply it was climbing when hit
-  const sp = Math.hypot(e.vel.x, e.vel.y, e.vel.z) || 140;
-  e.vel.x *= 0.35; e.vel.z *= 0.35;
-  e.vel.y = Math.min(e.vel.y * 0.3, -0.9 * sp);
-  e.smokeT = 0;
+  // Retain pre-impact momentum and body rates. Losing lift on one side
+  // adds a roll moment, not an instantaneous downward velocity.
+  const side=e.wingLost||((e.fracture&1)?-1:1);
+  e.wreck={omega:e.omega.clone().add(_wAxis.set(-.27,side*.18,-side*.83)),side};
+  e.smokeT=0;
 }
+const wreckUp=new THREE.Vector3(),wreckNose=new THREE.Vector3();
 function wreckStep(e, dt) {
-  e.dyingT += dt;
-  if (!e.wreck) initWreck(e);
-  const w = e.wreck;
-  e.vel.y -= 9.81 * dt;
-  e.vel.multiplyScalar(Math.exp(-w.drag * dt));
-  e.pos.addScaledVector(e.vel, dt);
-  const spin = w.omega.length();
-  if (spin > 1e-5) {
-    _wq.setFromAxisAngle(_wAxis.copy(w.omega).divideScalar(spin), spin * dt);
-    e.quat.premultiply(_wq).normalize();
+  e.dyingT+=dt;
+  if(!e.wreck)initWreck(e);
+  const w=e.wreck;
+  for(let remaining=dt;remaining>0;remaining-=1/90){
+    const h=Math.min(remaining,1/90);
+    const speed=Math.max(1,e.vel.length()),density=1.225*Math.exp(-Math.max(0,e.pos.y)/8500);
+    const q=.5*density*speed*speed*e.tune.wingArea/e.tune.mass;
+    wreckUp.set(0,1,0).applyQuaternion(e.quat);wreckNose.set(0,0,-1).applyQuaternion(e.quat);
+    const cross=wreckUp.dot(e.vel)/speed,forward=wreckNose.dot(e.vel)/speed;
+    const lift=clamp(.095-2.4*cross,-.66,.78)*Math.max(0,forward)*.54;
+    wreckUp.addScaledVector(e.vel,-cross/speed);
+    e.vel.multiplyScalar(Math.exp(-q*(.062+.78*cross*cross+.20*(1-forward*forward))*h/speed));
+    e.vel.addScaledVector(wreckUp,lift*q*h);e.vel.y-=9.81*h;
+    e.pos.addScaledVector(e.vel,h);
+    w.omega.z-=w.side*clamp(q/36,0,3)*h*.87;
+    w.omega.x+=cross*Math.min(2,q*.02)*h;
+    w.omega.multiplyScalar(Math.exp(-(.18+q*.002)*h));
+    const spin=w.omega.length();
+    if(spin>1e-5)e.quat.multiply(_wq.setFromAxisAngle(_wAxis.copy(w.omega).divideScalar(spin),spin*h)).normalize();
   }
-  w.omega.multiplyScalar(Math.exp(-0.10 * dt));
+  if(e.dyingT>1.15 && e.mesh?.userData.baked && !(e.fracture&4)){
+    fragments.set(e,e.fracture|4);burstSparks(pools,e.pos,5);
+  }
   e.smokeT -= dt;
   if (e.smokeT <= 0) {
     e.smokeT = 0.05;
-    emitSmoke(pools, e.pos.x, e.pos.y, e.pos.z, true);
+    emitSmoke(pools, e.pos.x, e.pos.y, e.pos.z, true,1,e.vel);
     if (Math.random() < 0.45) burstSparks(pools, e.pos, 1);
   }
   if (e.pos.y <= 3.2 || terrainHit(e)) impactWreck(e, e.pos.y <= 3.2 ? 'sea' : 'ground');
@@ -3088,7 +3127,8 @@ function updateDeathCam(dt) {
         bot: e, target: tgt, T: Te, tT: tgt.tuneEff || effTune(tgt),
         time: game.time, dt, hits: e.pilot.hitCount || 0, ceiling: 4600,
       });
-      stepFlight(e, dec, Te, dt);
+      weather.buffet(e,dt);
+  stepFlight(e, dec, Te, dt);
       applyDamageEffects(e, dt);
       if (Te.jet && Te.missiles && Te.missiles.length) {
         _tmpA.set(0, 0, -1).applyQuaternion(e.quat);
@@ -3302,6 +3342,7 @@ function nextHeat(heat,id,name) {
     if (mp.winner === mp.selfId) mp.wins--;
   } else {
     mp.heat = heat;
+    weather.set(weather.choose(mp.roomId,heat,world.mapId));
     mp.pts = 0;
   }
   mp.winner = id;
@@ -3335,6 +3376,7 @@ function mpBuildState(now) {
     s: game.mp ? (player.streak || 0) : 0,
   };
   if (up) {
+    st.parts=player.fracture;
     st.d = (player.dead || player.gone) ? 1 : 0;
     if (st.d && game.loss) Object.assign(st,game.loss);
     st.h = Math.round(clamp(player.hull / player.hullMax, 0, 1) * 1000) / 1000;
@@ -3548,6 +3590,7 @@ function mpConsumeState(rec, ent) {
     return;
   }
   if (ent.inactive || ent.dead || !ent.netSeen) mpPlaceRemote(ent, p, q, v);
+  fragments.set(ent,(msg.parts|0)&7);
   ent.jamT=msg.ecm?1:0; ent.illuminating=msg.paint||'';
   ent.netBurn = !!msg.b;
   ent.netAb = msg.ab != null ? clamp(+msg.ab || 0, 0, 1) : (msg.b ? 1 : 0);
@@ -3595,6 +3638,7 @@ function mpNetDown(ent, byId, cause, loss) {
     ent.dead = true; ent.dyingT = 0; ent.fire = true; ent.deathCause = cause || 'shot';
     ent.wreck = null; ent.splashed = false;
     if (ent.mesh) ent.mesh.visible = true;
+    if(loss.parts)fragments.set(ent,loss.parts&7);
     shedParts(ent, ent.deathCause);
     explodeAt(ent.pos, true);
   }
@@ -4166,7 +4210,7 @@ function updateHUD() {
   for (const e of enemies) if (!e.dead && !e.gone && !e.inactive) enemyAlive++;
   if (game.mp) {
     const pilots = 1 + enemies.filter(e => !e.inactive).length;
-    setText(el.teamMode, 'HEAT '+mp.heat);
+    setText(el.teamMode, 'HEAT '+mp.heat+(game.touch?'':' · '+weather.name));
     const banner = $('cup');
     banner.hidden = performance.now()>mp.bannerUntil;
     if (!banner.hidden) setText(banner,(mp.winner===mp.selfId?'YOU WIN':mp.winnerName+' WINS')+'  ·  HEAT '+(mp.heat-1)+'   /   NEW HEAT LIVE');
@@ -4176,7 +4220,7 @@ function updateHUD() {
     if (el.pilots) { setText(el.pilots, 'ROOM ' + mp.roomId); setCls(el.pilots, 'hidden', false); }
   } else {
     $('cup').hidden = true;
-    setText(el.teamMode, game.mode === 'squad' ? 'SCRAMBLE' : 'DUEL');
+    setText(el.teamMode, (game.mode === 'squad' ? 'SCRAMBLE' : 'DUEL')+(game.touch?'':' · '+weather.name));
     setText(el.teamA, 'ALLIES ' + allyAlive + '/' + (allies.length + 1));
     setText(el.teamE, 'HOSTILES ' + enemyAlive + '/' + enemies.length);
     setCls(el.teamA, 'low', allyAlive <= 2 && game.mode === 'squad');
@@ -4658,6 +4702,8 @@ $('modes').addEventListener('click', (e) => {
 let last = performance.now();
 let worldT = 0;
 function updateWorld(dt) {
+  weather.step(world,player,game,dt);
+  if(game.phase!=='brief'&&!game.paused)fragments.step(dt);
   worldT += dt; world.clock.value=worldT; jetModels.tick(worldT);
   for (const s of world.ships) s.group.position.y = s.baseY + Math.sin(worldT * 0.5 + s.phase) * 0.45;
 }
@@ -4678,7 +4724,7 @@ function switchDetail(e,pixels) {
   if (!mesh?.visible || !mesh.userData.farMesh) return;
   const {farMesh,bodyMesh,glassMesh,ab} = mesh.userData;
   const size = pixels*e.spec.length/(farMesh.visible?34:28);
-  const far = mesh.position.distanceToSquared(camera.position)>size*size;
+  const far = (!e.fracture || mesh.position.distanceToSquared(camera.position)>size*size*9) && mesh.position.distanceToSquared(camera.position)>size*size;
   if (far===farMesh.visible) return;
   farMesh.visible = far;
   mesh.userData.fittings.visible = bodyMesh.visible = glassMesh.visible = !far;
@@ -4752,7 +4798,7 @@ function apiHit(target, dmg, gunId, src) {
 }
 
 window.__df = {
-  THREE, scene, camera, renderer, player, game, pools, get world() { return world; }, keys, aim, mouse,
+  THREE, scene, camera, renderer, player, game, pools, fragments, weather, get world() { return world; }, keys, aim, mouse,
   PLANES, PLANE_ORDER, GUNS, MISSILES, NATIONS, AI, SFX, Fl, models, AI_: AI,
   MAP_IDS, MAP_LIST, mapForRoom, setWorldMap, applyWorldForRoom,
   get activeMissiles() { return activeMissiles; }, get activeFlares() { return activeFlares; },
@@ -4889,7 +4935,7 @@ jetModels.preload(id => {
     mesh.visible = old.visible;
     mesh.position.copy(old.position); mesh.quaternion.copy(old.quaternion);
     disposeMesh(old);
-    e.mesh = mesh; e.eye = mesh.userData.eye.slice();
+    e.mesh = mesh; fragments.set(e,e.fracture||0,false); e.eye = mesh.userData.eye.slice();
     scene.add(mesh);
   }
 });
