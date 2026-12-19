@@ -105,13 +105,16 @@ export function createFlight(THREE) {
   }
 
   // Thrust available along the nose. Props: power / V capped by static thrust.
-  // Jets: near-constant dry thrust with a spooling afterburner stage.
+  // Modern arcade tuning. Give the jet enough excess thrust at corner
+  // speed to sustain a break, tapering to the original level-flight limit.
   function thrustOf(p, T, V, thr) {
     if (T.jet) {
       const dry = T.staticThrust * (0.10 + 0.90 * Math.pow(clamp(thr, 0.02, 1.0), 1.15));
       const ab = clamp(p.abFrac || 0, 0, 1);
       const gain = ab * ((T.abMult || 1.7) - 1) * (0.55 + 0.45 * clamp(thr, 0, 1));
-      return dry * (1 + gain);
+      const recovery = 1-smooth(.68,1,V/T.topSpeed);
+      const boost = T.mass*3.7*recovery*thr*(T.staticThrust/T.dryThrust);
+      return (dry+boost)*(1+gain);
     }
     const P = T.power * (T.idlePower + (1 - T.idlePower) * Math.pow(clamp(thr, 0.01, 1.5), 1.2));
     return Math.min(T.staticThrust, P / Math.max(30, V));
@@ -159,7 +162,9 @@ export function createFlight(THREE) {
     p.buffet = stalled ? clamp(st * 0.85 + Math.max(0, 1.05 - V / vStall) * 0.5, 0.2, 1) : 0;
     const CL = (T.CL0 + T.CLalpha * alpha) * (1 - T.stallDrop * st);
     const AR = b * b / S;
-    const CD = T.CD0 + (CL * CL) / (Math.PI * T.oswald * AR) + T.stallDrag * st;
+    // Use the same induced drag for forces and the instructor's load cap.
+    const kInd = (T.jet ? .34 : 1) / (Math.PI*T.oswald*AR);
+    const CD = T.CD0 + CL*CL*kInd + T.stallDrag*st;
     const CY = -T.CYbeta * beta;
     const L = qS * CL, D = qS * CD, Ys = qS * CY;
     p.gLoad = L / (m * T.gravity);
@@ -201,7 +206,6 @@ export function createFlight(THREE) {
     // a held turn settles into a steady level turn instead of bleeding energy
     // into the stall.
     const thrNow = thrustOf(p, T, V, p.thr);
-    const kInd = 1 / (Math.PI * T.oswald * (b * b / S));
     const clSus = Math.sqrt(Math.max(0, (thrNow * 0.98 / Math.max(1, qS) - T.CD0) / kInd));
     const nSus = Math.min(0.92 * nAvail, Math.max(1.05, qS * clSus / (m * g0)));
     const energy = smooth(PUR.vLo * vStall, PUR.vHi * vStall, V);

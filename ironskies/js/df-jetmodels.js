@@ -84,6 +84,40 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     return new THREE.MeshPhongMaterial({map,vertexColors:true,shininess:18,specular:0x323940,side:THREE.DoubleSide});
   }
 
+  // Cluster vertices in model space once per airframe. The small mesh
+  // keeps the particular wing planform and tail even on distant contacts.
+  const distantPaint = new THREE.MeshLambertMaterial({color:0x667684,side:THREE.DoubleSide,flatShading:true});
+  function silhouette(body,canopy) {
+    const bins=new Map(), xyz=[], count=[], idx=[], face=new Set();
+    for (const geo of [body,canopy]) {
+      const p=geo.attributes.position.array;
+      const vertex=i=>{
+        const x=p[i], y=p[i+1], z=p[i+2];
+        const key=Math.round(x*1.2)*65536+Math.round(y*2)*256+Math.round(z*1.2);
+        let v=bins.get(key);
+        if (v==null) {
+          v=count.length; bins.set(key,v);
+          xyz.push(0,0,0);count.push(0);
+        }
+        count[v]++; xyz[3*v]+=x; xyz[3*v+1]+=y; xyz[3*v+2]+=z;
+        return v;
+      };
+      for(let i=0;i<p.length;i+=9) {
+        const a=vertex(i),b=vertex(i+3),c=vertex(i+6);
+        if(a===b || b===c || a===c) continue;
+        const lo=Math.min(a,b,c), hi=Math.max(a,b,c);
+        const k=lo*16777216+(a+b+c-lo-hi)*4096+hi;
+        if(!face.has(k)) {idx.push(a,b,c);face.add(k);}
+      }
+    }
+    for (let i=0;i<xyz.length;i++) xyz[i]/=count[Math.floor(i/3)];
+    const geo=new THREE.BufferGeometry();
+    geo.setAttribute('position',new THREE.Float32BufferAttribute(xyz,3));
+    geo.setIndex(idx); geo.computeVertexNormals();
+    const mesh=new THREE.Mesh(geo,distantPaint);
+    mesh.name='distant';mesh.visible=false;
+    return mesh;
+  }
   function parse(buf,id) {
     const dv=new DataView(buf), n=dv.getUint32(12,true);
     const data=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,20,n)));
@@ -104,7 +138,7 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     const group=new THREE.Group();
     const airframe=new THREE.Mesh(body,paint(body,nation,mz)); airframe.name='airframe';
     const glazing=new THREE.Mesh(canopy,glass); glazing.name='canopy';
-    group.add(airframe,glazing);
+    group.add(airframe,glazing,silhouette(body,canopy));
     const plume=new THREE.Group(); plume.position.set(0,y,z); plume.name='burners'; plume.visible=false;
     for (const cx of dx?[-dx,dx]:[0]) {
       for(const [width,len,color,opacity] of [[1,2.4,0x426dff,.36],[.82,1.65,0xff8e37,.63],[.6,.92,0xffe3b3,.85]]) {
@@ -135,6 +169,9 @@ export function createJetModels(THREE, basePath = './models/jets/') {
     const g=cache.get(id)?.clone();
     if(!g) return null;
     g.userData.ab=g.getObjectByName('burners');
+    g.userData.farMesh=g.getObjectByName('distant');
+    g.userData.bodyMesh=g.getObjectByName('airframe');
+    g.userData.glassMesh=g.getObjectByName('canopy');
     return g;
   }
   return {IDS,preload,build,has:id=>cache.has(id)};

@@ -719,7 +719,7 @@ function makePools(scene) {
   smokeGeo.setAttribute('aOpacity', smokeOpacity);
   const smokeInst = new THREE.InstancedMesh(smokeGeo, MAT.smoke, SMOKE_N);
   smokeInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  smokeInst.frustumCulled = false;
+  smokeInst.frustumCulled = false; smokeInst.count = 0;
   smokeInst.renderOrder = 4;
   for (let i = 0; i < SMOKE_N; i++) {
     smokeInst.setMatrixAt(i, Z);
@@ -735,7 +735,7 @@ function makePools(scene) {
   tg.translate(0, 0, -0.5);
   const tracerInst = new THREE.InstancedMesh(tg, MAT.tracer, TRACER_N);
   tracerInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  tracerInst.frustumCulled = false;
+  tracerInst.frustumCulled = false; tracerInst.count = 0;
   tracerInst.renderOrder = 5;
   const white = new THREE.Color(1, 1, 1);
   for (let i = 0; i < TRACER_N; i++) {
@@ -756,7 +756,7 @@ function makePools(scene) {
   const sparkGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
   const sparkInst = new THREE.InstancedMesh(sparkGeo, MAT.flame, SPARK_N);
   sparkInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  sparkInst.frustumCulled = false;
+  sparkInst.frustumCulled = false; sparkInst.count = 0;
   for (let i = 0; i < SPARK_N; i++) {
     sparkInst.setMatrixAt(i, Z);
     sparks.push({ idx: i, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, rx: 0, ry: 0, life: 0, on: false });
@@ -771,7 +771,7 @@ function makePools(scene) {
   const debrisMat = new THREE.MeshLambertMaterial({ color: 0xffffff, flatShading: true });
   const debrisInst = new THREE.InstancedMesh(debrisGeo, debrisMat, DEBRIS_N);
   debrisInst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  debrisInst.frustumCulled = false;
+  debrisInst.frustumCulled = false; debrisInst.count = 0;
   const dwhite = new THREE.Color(1, 1, 1);
   for (let i = 0; i < DEBRIS_N; i++) {
     debrisInst.setMatrixAt(i, Z);
@@ -812,7 +812,7 @@ function spawnDebris(pool, pos, vel, sx, sy, sz, color, spin = 3.5) {
 }
 
 function updateDebris(pool, dt) {
-  let dirty = false;
+  let count = 0, dirty = false;
   for (const d of pool.debris) {
     if (d.life <= 0) continue;
     d.life -= dt;
@@ -838,8 +838,10 @@ function updateDebris(pool, dt) {
     _ip.set(d.x, d.y, d.z); _is.set(d.sx, d.sy, d.sz);
     _im.compose(_ip, d.quat, _is);
     pool.debrisInst.setMatrixAt(d.idx, _im);
+    count = d.idx+1;
     dirty = true;
   }
+  pool.debrisInst.count = count;
   if (dirty) pool.debrisInst.instanceMatrix.needsUpdate = true;
 }
 
@@ -863,7 +865,7 @@ function emitSmoke(pool, x, y, z, big) {
 }
 
 function updateSmokes(pool, dt) {
-  let dirty = false;
+  let count = 0, dirty = false;
   for (const s of pool.smokes) {
     if (s.t >= s.life) {
       if (s.op > 0) {
@@ -887,8 +889,10 @@ function updateSmokes(pool, dt) {
     s.ry += s.spin * dt;
     s.op = 1 - s.t / s.life;
     writeSmoke(pool, s);
+    count = s.idx+1;
     dirty = true;
   }
+  pool.smokeInst.count = count;
   if (dirty) {
     pool.smokeInst.instanceMatrix.needsUpdate = true;
     pool.smokeOpacity.needsUpdate = true;
@@ -912,7 +916,7 @@ function burstSparks(pool, pos, n) {
 }
 
 function updateSparks(pool, dt) {
-  let dirty = false;
+  let count = 0, dirty = false;
   for (const s of pool.sparks) {
     if (s.life <= 0) {
       if (s.on) {
@@ -933,8 +937,10 @@ function updateSparks(pool, dt) {
     s.vy -= 34 * dt;
     s.rx += 9 * dt; s.ry += 7 * dt;
     writeSpark(pool, s);
+    count = s.idx+1;
     dirty = true;
   }
+  pool.sparkInst.count = count;
   if (dirty) pool.sparkInst.instanceMatrix.needsUpdate = true;
 }
 

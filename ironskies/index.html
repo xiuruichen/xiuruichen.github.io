@@ -833,6 +833,24 @@
     body.touch #killfeed {max-width:92vw;top:28px}
     body.touch #stack-r {top:144px}
   }
+  #rules,#matchbrief {font-size:10px;line-height:1.65;letter-spacing:.07em;color:#ffd087;margin:8px 0}
+  body:not(.in-room) #matchbrief {display:none}
+  #score {width:min(600px,96vw);max-height:92vh;overflow:auto}
+  #score .sc-cols,#score .sc-row {grid-template-columns:20px 1.2fr 1.3fr 32px 36px 28px 46px 50px 55px}
+  #score .sc-row span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  #score .sc-row span:nth-child(4) {color:#71ffeb;font-weight:bold}
+  @media(max-width:600px),(max-height:460px) {
+    #score {padding:6px 10px}
+    #score .sc-cols,#score .sc-row {grid-template-columns:16px 1fr 27px 29px 24px 34px 42px 48px;gap:3px;letter-spacing:0;font-size:9px;padding:1px 0}
+    #score :is(.sc-cols,.sc-row) span:nth-child(3){display:none}
+    #score #rules {font-size:8px;margin:3px 0}
+  }
+  #cup {position:absolute;top:14%;left:50%;transform:translateX(-50%);border-block:1px solid #ffc569aa;background:#081622de;padding:9px 16px;color:#ffce77;font-size:clamp(9px,1.35vw,15px);text-align:center;font-weight:bold}
+  #salvo {background:#0a1a28bd;border:1px solid #8db6c798;color:#dcf3ff;font:inherit;letter-spacing:.09em;padding:6px 9px;margin-top:5px}
+  #salvo.ready {color:#041827;background:#65fff2;border-color:#ccffff;box-shadow:0 0 14px #31ffff72;font-weight:bold}
+  body.touch #salvo {pointer-events:auto;touch-action:none;min-height:36px;font-size:9px}
+  #locks .tk.marked path,#lock.marked path {stroke:#58fff2;stroke-width:3}
+  #locks .tk.marked,#lock.marked {filter:drop-shadow(0 0 3px #005b6a)}
 </style>
 </head>
 <body>
@@ -871,19 +889,21 @@
       </div>
     </div>
     <div id="roster"></div>
+    <div id="matchbrief">FIRST TO 15 &nbsp; / &nbsp; KILL +3 · ASSIST +1 · ★ BOUNTY +5<br>Three kills in one life put a bounty on you. Each heat rolls straight into the next.</div>
     <details id="controls"><summary>FLIGHT CONTROLS</summary>
+    <p class="jet-only" style="font-size:11px;line-height:1.5">Hold T or hold TGT to turn toward your target. Aim to finish the turn. Face two or more opponents for 1.2 seconds. When their brackets turn turquoise, press G or tap SALVO to fire one active radar missile per target, up to three. Turn across incoming radar missiles and drop decoys. Fly through the cyan ring to fully rearm. Low supplies get a partial refill every 14 seconds.</p>
     <div class="keys">
       <div class="krow desk-only"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; R CENTRES AIM</span></div>
       <div class="krow desk-only"><span class="k">KEYS</span><span class="dots"></span><span class="v">W S PITCH &middot; A D ROLL OVER</span></div>
       <div class="krow desk-only"><span class="k">ZOOM</span><span class="dots"></span><span class="v">HOLD RIGHT MOUSE</span></div>
       <div class="krow desk-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL &middot; HOLD B FOR AFTERBURNER</span></div>
       <div class="krow desk-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">SPACE / LEFT MOUSE</span></div>
-      <div class="krow desk-only jet-only"><span class="k">WEAPONS</span><span class="dots"></span><span class="v">F LAUNCH &middot; X TARGET &middot; Q CYCLE &middot; V DECOYS</span></div>
+      <div class="krow desk-only jet-only"><span class="k">WEAPONS</span><span class="dots"></span><span class="v">F LAUNCH &middot; G SALVO &middot; X TARGET &middot; Q CYCLE &middot; V DECOYS</span></div>
       <div class="krow desk-only"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M &middot; TAB SCORES</span></div>
       <div class="krow touch-only"><span class="k">STEER</span><span class="dots"></span><span class="v">TILT YOUR PHONE LIKE A YOKE (GYRO) &middot; DRAG IF NO GYRO</span></div>
       <div class="krow touch-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">HOLD YOUR FINGER ON THE SCREEN</span></div>
       <div class="krow touch-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">THR &minus; / THR + BUTTONS</span></div>
-      <div class="krow touch-only jet-only"><span class="k">MISSILE &middot; FLARE &middot; AB</span><span class="dots"></span><span class="v">MSL TAP LAUNCH / HOLD CYCLE &middot; FLR &middot; HOLD AB &middot; TGT CYCLES TARGET</span></div>
+      <div class="krow touch-only jet-only"><span class="k">MISSILE &middot; FLARE &middot; AB</span><span class="dots"></span><span class="v">MSL TAP LAUNCH / HOLD CYCLE &middot; FLR &middot; HOLD AB &middot; TGT TAP CYCLE / HOLD TURN</span></div>
       <div class="krow touch-only"><span class="k">VIEW &middot; ZOOM &middot; PAUSE</span><span class="dots"></span><span class="v">BUTTONS BELOW &middot; GYRO RE-CENTRES</span></div>
     </div>
       <p class="tips jet-only">Keep a target near the sight to lock. Use flares against heat seekers and chaff against radar with the same button. Fly through the cyan gate at 1,200 m to rearm.</p>
@@ -893,7 +913,7 @@
 </div>
 
 <div id="hud" class="hidden">
-  <div id="scope" class="jet-only"><canvas id="radar" width="300" height="300"></canvas><div id="supply"></div></div>
+  <div id="scope" class="jet-only"><canvas id="radar" width="300" height="300"></canvas><div id="supply"></div><button type="button" hidden id="salvo">SALVO</button></div>
   <svg id="reticle" width="76" height="76" viewBox="-38 -38 76 76">
     <line class="pip" x1="0" y1="-18" x2="0" y2="-7" stroke-width="1.8"></line>
     <line class="pip" x1="-18" y1="0" x2="-7" y2="0" stroke-width="1.8"></line>
@@ -957,7 +977,7 @@
     <span class="enemy" id="teamE"></span>
     <span class="pilots hidden" id="pilots"></span>
   </div>
-  <div id="killfeed"></div>
+  <div id="killfeed"></div><div id="cup" hidden></div>
 
   <div id="streak" class="hidden"></div>
 
@@ -967,16 +987,17 @@
       <span class="sc-room" id="sc-room"></span>
     </div>
     <div class="sc-cols">
-      <span class="sc-rank">#</span><span class="sc-pilot">PILOT</span><span class="sc-jet">JET</span><span class="sc-kills">KILLS</span><span class="sc-streak">STREAK</span><span class="sc-state">STATE</span>
+      <span class="sc-rank">#</span><span class="sc-pilot">PILOT</span><span class="sc-jet">JET</span><span>PTS</span><span>WINS</span><span>AST</span><span class="sc-kills">KILLS</span><span class="sc-streak">STREAK</span><span class="sc-state">STATE</span>
     </div>
     <div id="sc-rows"></div>
+    <div id="rules">FIRST TO 15 &nbsp; · &nbsp; KILL +3 &nbsp; · &nbsp; ASSIST +1 &nbsp; · &nbsp; ★ BOUNTY +5</div>
     <div class="sc-foot"><span class="desk-only">HOLD TAB &mdash; SCOREBOARD</span><span class="touch-only">TAP RANK TO CLOSE</span></div>
   </div>
 
   <div id="warn"></div>
   <div id="arrow"></div>
   <div id="vig"></div>
-  <div id="keyhint">RMB ZOOM &middot; C VIEW &middot; P MENU &middot; TAB SCORES <span class="jet-only">&middot; F MISSILE &middot; Q CYCLE &middot; X TARGET &middot; V DECOYS &middot; B BOOST</span></div>
+  <div id="keyhint">RMB ZOOM &middot; C VIEW &middot; P MENU &middot; TAB SCORES <span class="jet-only">&middot; F MISSILE &middot; G SALVO &middot; Q CYCLE &middot; X TARGET &middot; T TURN &middot; V DECOYS &middot; B BOOST</span></div>
   <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
   <div id="paused" class="hidden">
     <div class="p1">PAUSED</div>
@@ -1032,6 +1053,6 @@
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
-<script type="module" src="./js/dogfight.js?v=flight3"></script>
+<script type="module" src="./js/dogfight.js?v=furball1"></script>
 </body>
 </html>

@@ -99,7 +99,8 @@ export function createNet(h) {
   function stopTick() { if (tickTimer) { clearTimeout(tickTimer); tickTimer = null; } }
   let actSt = null, actFr = null, actHi = null, actEv = null;
   let lastSt = 0, lastFr = 0, nextSt = 0;
-  const pendingFire = new Map();
+  const pendingFire = new Map(), pendingHits = new Map();
+  let lastHitFlush=0;
   const STATE_HZ = 20, STATE_MS = 1000 / STATE_HZ;
 
   // Prepare the local transport while the pilot is still reading the
@@ -122,7 +123,7 @@ export function createNet(h) {
   }
   function dropPeer(id) {
     if (!net.peers.has(id)) return;
-    net.peers.delete(id);
+    net.peers.delete(id); pendingHits.delete(id);
     try { h.onPeerLeave(id); } catch (e) { console.error(e); }
     emitStatus('joined', '');
   }
@@ -240,7 +241,7 @@ export function createNet(h) {
     stopTick();
     net.joined = false; net.connecting = false; net.connectingCode = '';
     net.roomId = ''; net.err = ''; net.label = ''; net.selfId = ''; net.userId = '';
-    nextSt = 0; lastSt = 0; lastFr = 0;
+    nextSt = 0; lastSt = 0; lastFr = 0; pendingHits.clear();
     actSt = actFr = actHi = actEv = null;
     pendingFire.clear();
     const ids = [...net.peers.keys()];
@@ -279,6 +280,11 @@ export function createNet(h) {
   net.update = function update(now) {
     if (!net.joined) return;
     net.flushState(now, false);
+    if (pendingHits.size && now-lastHitFlush>=38) {
+      lastHitFlush=now;
+      for (const [id,pack] of pendingHits) sendHits(id,pack);
+      pendingHits.clear();
+    }
     if (pendingFire.size && now - lastFr >= 45) {
       lastFr = now;
       for (const [g, n] of pendingFire) {
@@ -296,15 +302,25 @@ export function createNet(h) {
     if (!net.joined || !actFr || !n || !gunId) return;
     pendingFire.set(gunId, (pendingFire.get(gunId) || 0) + n);
   };
-  net.sendHit = function sendHit(targetId, dmg, gunId, comp) {
-    if (!net.joined || !actHi || !targetId) return;
+  // Keep the order and hit location of each cannon round, with a single
+  // directed data-channel send per short burst. Missiles go immediately.
+  function sendHits(id,pack) {
     try {
-      const msg = { t: targetId, d: Math.round(dmg * 100) / 100, g: gunId };
-      if (comp) msg.c = comp;
-      const p = actHi.send(msg, { target: targetId });
-      if (p && p.catch) p.catch(() => { net.stats.errors++; });
+      const p = actHi.send(pack,{target:id});
+      if (p && p.catch) p.catch(()=>{net.stats.errors++;});
       net.stats.hits++;
-    } catch (e) {}
+    } catch (e) {net.stats.errors++;}
+  }
+  net.sendHit = function sendHit(targetId,dmg,gunId,comp,instant=false) {
+    if (!net.joined || !actHi || !targetId) return;
+    const hit={g:gunId,c:comp};
+    let pack=pendingHits.get(targetId);
+    if (!pack) { pack={t:targetId,...hit}; pendingHits.set(targetId,pack); }
+    else (pack.more ||= []).push(hit);
+    if (instant || pack.more?.length>=11) {
+      pendingHits.delete(targetId);
+      sendHits(targetId,pack);
+    }
   };
   net.sendEv = function sendEv(msg) {
     if (!net.joined || !actEv || !msg) return;
