@@ -874,6 +874,27 @@
   body.touch #systems #visor {font-size:0}
   body.touch #visor:after {content:'HMD';font:600 9px monospace}
   @media(max-height:460px){body.touch #scope {top:108px} body.touch #systems {bottom:51px}}
+  #flightVisor {display:none;position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  body.jet.cockpit-view #flightVisor {display:block}
+  body.jet.cockpit-view :is(#stack-l,#stack-r,#lock,#helmetData,#bandsub,#bandwho) {display:none!important}
+  body.jet.cockpit-view #band {top:2.5%;font-size:10px}
+  body.jet.cockpit-view #bandtac {font-size:11px;letter-spacing:.06em}
+  body.jet.cockpit-view:not(.touch) #scope {bottom:6%;left:2%}
+  body.jet.cockpit-view:not(.touch) #dmg {bottom:6%;right:2%}
+  body.jet.cockpit-view:not(.touch) #systems {bottom:19%}
+  body.jet.cockpit-view #stickmark {width:12px;height:12px;border-color:#99fce6}
+  body.jet.cockpit-view #teams {top:12px}
+  body.jet.cockpit-view #killfeed {top:14px;max-width:24vw}
+  body.jet.cockpit-view #reticle .pip {stroke:#86fbe1;opacity:.8}
+  body.jet.cockpit-view #reticle .dot {fill:#c1fff4}
+  body.touch.jet.cockpit-view #teams {font-size:8px;top:3px}
+  body.touch.jet.cockpit-view #bandtac {font-size:8px}
+  body.touch.jet.cockpit-view #t-hint {display:none}
+  #audioNotice {position:absolute;left:50%;transform:translateX(-50%);top:18%;background:#08151cda;color:#ffe19a;padding:6px 12px;font:12px monospace}
+  #mixer {display:flex;align-items:center;justify-content:center;gap:12px;margin:12px auto;flex-wrap:wrap;font-size:10px}
+  #mixer label {display:grid;gap:5px}
+  #mixer input {accent-color:#6ae4cf;width:104px;cursor:pointer}
+  #paused #testAudio {margin:0;color:#93feeb;border-color:#5da99e}
 </style>
 </head>
 <body>
@@ -914,7 +935,7 @@
     <div id="roster"></div>
     <div id="matchbrief">FIRST TO 15 &nbsp; / &nbsp; KILL +3 · ASSIST +1 · ★ BOUNTY +5<br>Three kills in one life put a bounty on you. Each heat rolls straight into the next.</div>
     <details id="controls"><summary>FLIGHT CONTROLS</summary>
-    <p class="jet-only" style="font-size:11px;line-height:1.5">Start with active radar missiles. Press F or tap MSL to fire after lock. Cycle with Q or hold MSL. Hold H or HMD to look at the selected target and cue infrared missiles up to 79° off the nose. Z fires five experimental swarm missiles within 4.9 km. J jams radar for four seconds and shortens your own radar range. The radar ring spans 10 km from center to edge. Amber means radar lock, red means incoming weapons. Reduce afterburner before dropping flares. Hold T or hold TGT to turn toward your target. Aim to finish the turn. Face two or more opponents for 1.2 seconds. When their brackets turn turquoise, press G or tap SALVO to fire one active radar missile per target, up to three. Turn across incoming radar missiles and drop decoys. Fly through the cyan ring to fully rearm. Low supplies get a partial refill every 14 seconds.</p>
+    <p class="jet-only" style="font-size:11px;line-height:1.5">Start with active radar missiles. Press F or tap MSL to fire after lock. Cycle with Q or hold MSL. Press C or tap VIEW for the helmet display. Hold H or HMD to look at the selected target and cue infrared missiles up to 79° off the nose. Z fires five experimental swarm missiles within 4.9 km. J jams radar for four seconds and shortens your own radar range. The radar ring spans 10 km from center to edge. Amber means radar lock, red means incoming weapons. Reduce afterburner before dropping flares. Hold T or hold TGT to turn toward your target. Aim to finish the turn. Face two or more opponents for 1.2 seconds. When their brackets turn turquoise, press G or tap SALVO to fire one active radar missile per target, up to three. Turn across incoming radar missiles and drop decoys. Fly through the cyan ring to fully rearm. Low supplies get a partial refill every 14 seconds.</p>
     <div class="keys">
       <div class="krow desk-only"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; R CENTRES AIM</span></div>
       <div class="krow desk-only"><span class="k">KEYS</span><span class="dots"></span><span class="v">W S PITCH &middot; A D ROLL OVER</span></div>
@@ -936,6 +957,7 @@
 </div>
 
 <div id="hud" class="hidden">
+  <canvas id="flightVisor"></canvas><div id="audioNotice" hidden></div>
   <div id="helmetData" hidden></div>
   <div id="systems" class="jet-only"><button type="button" id="swarm">Z SWARM</button><button type="button" id="scrambleRadar">J JAM</button><button type="button" id="visor">H HMD</button></div>
   <div id="scope" class="jet-only"><div id="dial"><canvas id="radar" width="300" height="300"></canvas><canvas id="rwrDial" width="300" height="300"></canvas></div><div id="rwrText">RWR CLEAR</div><div id="supply"></div><button type="button" hidden id="salvo">SALVO</button></div>
@@ -1026,6 +1048,11 @@
   <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
   <div id="paused" class="hidden">
     <div class="p1">PAUSED</div>
+    <div id="mixer">
+      <label>ENGINE <input type="range" id="engineVolume" min="0" max="100" value="63"></label>
+      <label>EFFECTS <input type="range" id="effectVolume" min="0" max="130" value="100"></label>
+      <button type="button" id="testAudio">CHECK SOUND</button>
+    </div>
     <button id="resumeFlight">RESUME</button> <button id="hangar">RETURN TO HANGAR</button>
     <div class="p2"><b>CLICK</b> OR <b>P</b> TO RESUME &middot; <b>RIGHT MOUSE</b> ZOOMS</div>
   </div>
@@ -1078,6 +1105,6 @@
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
-<script type="module" src="./js/dogfight.js?v=vector1"></script>
+<script type="module" src="./js/dogfight.js?v=visor1"></script>
 </body>
 </html>

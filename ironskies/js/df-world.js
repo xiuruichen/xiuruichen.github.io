@@ -1,4 +1,5 @@
 /* Iron Skies — sound, materials, sky/sea/islands world and FX pools. */
+import {environment,groundMaterials,cloudBanks,ridge,island} from './df-environment.js?v=visor1';
 import { mergeByMaterial } from './df-batch.js';
 
 export function createWorldKit(THREE) {
@@ -12,11 +13,19 @@ const SFX = (() => {
   let engOsc = null, engGain = null, engFilter = null;
   let windSrc = null, windGain = null, windFilter = null;
   let gunT = { mg: 0, cannon: 0, heavy: 0 };
-  let botT = 0;
+  let botT = 0, bright, bed, compressor, turbine, turbineLevel, jetRumble, rumbleFilter;
+  let engineMix,fxBus,mixAir=.63,mixEffects=1;
+  let lastEngine=-1,lastLaunch=-1,lastFly=-1;
+  function resumeAudio(){
+    if(!ctx || ctx.state==='running' || ctx.state==='closed')return;
+    ctx.resume().catch(()=>{});
+  }
+  for(const ev of ['pointerdown','keydown','touchend'])window.addEventListener(ev,resumeAudio,{capture:true,passive:true});
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeAudio();});
 
   function ensure() {
     if (ctx) {
-      if (ctx.state === 'suspended') { try { ctx.resume(); } catch { /* ignore */ } }
+      resumeAudio();
       return true;
     }
     const AC = window.AudioContext || window.webkitAudioContext;
@@ -24,13 +33,23 @@ const SFX = (() => {
     try { ctx = new AC(); } catch { return false; }
     master = ctx.createGain();
     master.gain.value = 0.5;
-    master.connect(ctx.destination);
+    compressor=ctx.createDynamicsCompressor();
+    compressor.threshold.value=-15; compressor.knee.value=8; compressor.ratio.value=6;
+    compressor.attack.value=.004;compressor.release.value=.18;
+    master.connect(compressor).connect(ctx.destination);
+    engineMix=ctx.createGain();engineMix.gain.value=mixAir;
+    fxBus=ctx.createGain();fxBus.gain.value=mixEffects;
+    bed=ctx.createGain();bed.gain.value=.65;bed.connect(engineMix).connect(master);
+    fxBus.connect(master);
+    bright=ctx.createBuffer(1,Math.floor(ctx.sampleRate*2),ctx.sampleRate);
+    const air=bright.getChannelData(0);
     const len = Math.floor(ctx.sampleRate * 2);
     noise = ctx.createBuffer(1, len, ctx.sampleRate);
     const d = noise.getChannelData(0);
     let last = 0;
     for (let i = 0; i < len; i++) {
       const w = Math.random() * 2 - 1;
+      air[i]=w;
       last = (last + 0.03 * w) / 1.03;
       d[i] = last * 3.4;
     }
@@ -47,7 +66,7 @@ const SFX = (() => {
     engFilter.frequency.value = 260;
     engGain = ctx.createGain();
     engGain.gain.value = 0.0001;
-    engOsc.connect(engFilter).connect(engGain).connect(master);
+    engOsc.connect(engFilter).connect(engGain).connect(bed);
     engOsc.start();
 
     windSrc = ctx.createBufferSource();
@@ -59,24 +78,80 @@ const SFX = (() => {
     windFilter.Q.value = 0.35;
     windGain = ctx.createGain();
     windGain.gain.value = 0.0001;
-    windSrc.connect(windFilter).connect(windGain).connect(master);
+    windSrc.connect(windFilter).connect(windGain).connect(bed);
     windSrc.start();
+    turbine=ctx.createOscillator();turbine.type='sine';
+    turbineLevel=ctx.createGain();turbineLevel.gain.value=0;
+    turbine.connect(turbineLevel).connect(bed);turbine.start();
+    const rumble=ctx.createBufferSource();rumble.buffer=noise;rumble.loop=true;
+    rumbleFilter=ctx.createBiquadFilter();rumbleFilter.type='lowpass';rumbleFilter.frequency.value=150;
+    jetRumble=ctx.createGain();jetRumble.gain.value=0;
+    rumble.connect(rumbleFilter).connect(jetRumble).connect(bed);rumble.start(0,.74);
+  }
+  function idle(){
+    if(!ctx||!bed)return;
+    bed.gain.setTargetAtTime(0,ctx.currentTime,.1);
+    lastEngine=-1;
+  }
+  function duck(){
+    if(!bed)return;
+    bed.gain.cancelScheduledValues(ctx.currentTime);
+    bed.gain.setTargetAtTime(.29,ctx.currentTime,.025);
+    bed.gain.setTargetAtTime(.63,ctx.currentTime+.32,.24);
+  }
+  function flyby(pan,volume,missile=false){
+    if(!ctx||muted||ctx.currentTime-lastFly<.35)return;
+    const t=ctx.currentTime;lastFly=t;
+    const src=ctx.createBufferSource(),f=ctx.createBiquadFilter(),env=ctx.createGain();
+    src.buffer=bright;f.type='bandpass';f.Q.value=missile?2.1:.68;
+    f.frequency.setValueAtTime(missile?3600:1070,t);
+    f.frequency.exponentialRampToValueAtTime(missile?560:140,t+.8);
+    env.gain.setValueAtTime(.0001,t);env.gain.exponentialRampToValueAtTime(.72*volume,t+.15);
+    env.gain.exponentialRampToValueAtTime(.0001,t+1.35);
+    src.connect(f).connect(env);
+    if(ctx.createStereoPanner){
+      const s=ctx.createStereoPanner();s.pan.setValueAtTime(pan,t);s.pan.linearRampToValueAtTime(-pan,t+.82);
+      env.connect(s).connect(fxBus);
+    }else env.connect(fxBus);
+    src.start(t);src.stop(t+1.4);
+    toneHit(t+.11,'triangle',missile?440:134,missile?123:47,.74,.16*volume);
+  }
+  function switchSound(type){
+    if(!ctx||muted)return;
+    const t=ctx.currentTime;
+    noiseHit(t,.09,'highpass',1400,500,.8,.25);
+    toneHit(t,'sine',type==='jam'?600:1070,type==='jam'?1500:910,.14,.085);
+    if(type==='jam')toneHit(t+.12,'sine',1500,670,.3,.08);
   }
 
+  function setMix(air,effects){
+    mixAir=clamp(air,0,1);mixEffects=clamp(effects,0,1.3);
+    if(ctx){
+      engineMix.gain.setTargetAtTime(mixAir,ctx.currentTime,.025);
+      fxBus.gain.setTargetAtTime(mixEffects,ctx.currentTime,.025);
+    }
+  }
   function setMuted(m) {
     muted = m;
     if (master) master.gain.value = m ? 0 : 0.5;
   }
 
-  function engine(thr, spd, burn = 0, jet=false) {
+  function engine(thr, spd, burn = 0, jet=false, inside=false) {
     if (!ctx || !engOsc) return;
     const t = ctx.currentTime;
+    if(t-lastEngine<.025 && lastEngine>=0)return;
+    if(lastEngine<0)bed.gain.setTargetAtTime(.63,t,.14);
+    lastEngine=t;
     const ab = clamp(burn || 0, 0, 1);
+    turbine.frequency.setTargetAtTime(480+thr*710+ab*96,t,.32);
+    turbineLevel.gain.setTargetAtTime(jet?(inside?.009:.016):0,t,.16);
+    jetRumble.gain.setTargetAtTime(jet?(.145+.17*thr+.26*ab)*(inside?.73:1):0,t,.14);
+    rumbleFilter.frequency.setTargetAtTime(105+thr*100+ab*130,t,.16);
     if(jet){
       engOsc.frequency.setTargetAtTime(115+thr*138+ab*43,t,.24);
       engGain.gain.setTargetAtTime(.019+.018*thr,t,.24);
       engFilter.frequency.setTargetAtTime(630+thr*670,t,.26);
-      windGain.gain.setTargetAtTime(.15+thr*.33+ab*.32+spd*.00032,t,.14);
+      windGain.gain.setTargetAtTime((.12+thr*.19+ab*.19+spd*.00018)*(inside?.58:1),t,.14);
       windFilter.frequency.setTargetAtTime(480+thr*420+ab*490,t,.22);
       return;
     }
@@ -97,14 +172,15 @@ const SFX = (() => {
     if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq + slide), t + dur);
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(master);
+    o.connect(g).connect(fxBus);
     o.start(t);
     o.stop(t + dur + 0.03);
   }
 
   function noiseHit(t, dur, filterType, f0, f1, q, vol, offset) {
     const s = ctx.createBufferSource();
-    s.buffer = noise;
+    s.buffer = filterType==='lowpass'?noise:bright;
+    s.loop=true;
     const f = ctx.createBiquadFilter();
     f.type = filterType;
     f.frequency.setValueAtTime(f0, t);
@@ -112,8 +188,9 @@ const SFX = (() => {
     f.Q.value = q;
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(vol*.32,t+dur*.28);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    s.connect(f).connect(g).connect(master);
+    s.connect(f).connect(g).connect(fxBus);
     s.start(t, offset == null ? rnd(0, 1.5) : offset);
     s.stop(t + dur + 0.02);
   }
@@ -125,7 +202,7 @@ const SFX = (() => {
     const g = ctx.createGain();
     g.gain.setValueAtTime(vol, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(master);
+    o.connect(g).connect(fxBus);
     o.start(t);
     o.stop(t + dur + 0.02);
   }
@@ -230,6 +307,9 @@ const SFX = (() => {
     }
   }
   function hit() {
+    if(!ctx||muted)return;
+    noiseHit(ctx.currentTime,.28,'bandpass',1450,280,1,.56);
+    toneHit(ctx.currentTime,'triangle',375,80,.24,.22);
     blip(88, 0.14, 'triangle', 0.26, -30);
     blip(300, 0.06, 'square', 0.06, -180);
   }
@@ -242,11 +322,13 @@ const SFX = (() => {
     s.buffer = noise;
     const f = ctx.createBiquadFilter();
     f.type = 'lowpass';
+    toneHit(t,'sine',99,32,.93,.39*near);
+    noiseHit(t,.68,'bandpass',1230,100,.8,.46*near);
     f.frequency.value = 220 + 420 * (1 - near);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.24 + 0.3 * near, t);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.65);
-    s.connect(f).connect(g).connect(master);
+    s.connect(f).connect(g).connect(fxBus);
     s.start(t, rnd(0, 1));
     s.stop(t + 0.7);
   }
@@ -254,6 +336,10 @@ const SFX = (() => {
   function missile() {
     if (!ctx || muted) return;
     const t = ctx.currentTime;
+    if(t-lastLaunch<.06)return;
+    lastLaunch=t;duck();
+    noiseHit(t,.16,'bandpass',2240,600,.72,.55);
+    toneHit(t,'sine',185,59,.38,.31);
     noiseHit(t, 1.15, 'bandpass', 900, 240, 0.7, 0.34);
     noiseHit(t, 0.5, 'highpass', 2600, 1400, 0.5, 0.14);
     toneHit(t, 'sawtooth', 130, 46, 0.7, 0.16);
@@ -261,7 +347,9 @@ const SFX = (() => {
   function flare() {
     if (!ctx || muted) return;
     const t = ctx.currentTime;
-    noiseHit(t, 0.16, 'highpass', 3200, 1800, 0.6, 0.14);
+    noiseHit(t,.23,'highpass',3200,1800,.6,.31);
+    noiseHit(t+.085,.19,'highpass',2400,800,.6,.28);
+    toneHit(t,'triangle',265,90,.14,.21);
     blip(880, 0.07, 'square', 0.04, -420);
   }
   function lock(stage) {
@@ -282,8 +370,8 @@ const SFX = (() => {
       env.gain.exponentialRampToValueAtTime(.0001,start+duration);
       osc.connect(env);
       if(ctx.createStereoPanner){
-        const side=ctx.createStereoPanner();side.pan.value=pan*.8;env.connect(side).connect(master);
-      }else env.connect(master);
+        const side=ctx.createStereoPanner();side.pan.value=pan*.8;env.connect(side).connect(fxBus);
+      }else env.connect(fxBus);
       osc.start(start);osc.stop(start+duration+.01);
     };
     if(level===1)pulse(0,740,.085,.055);
@@ -298,8 +386,9 @@ const SFX = (() => {
   }
 
   return {
-    ensure, startBed, setMuted, engine, gunTick, botGun, ding, warn, hot, overheat, overheatTick, cool, hitTick, hit, stall, boom,
-    missile, flare, lock, rwr, abKick,
+    ensure, startBed, setMuted, setMix, engine, gunTick, botGun, ding, warn, hot, overheat, overheatTick, cool, hitTick, hit, stall, boom,
+    missile, flare, lock, rwr, abKick, flyby, idle, switchSound,
+    get status(){return muted?'muted':ctx?.state||'off';},
     get muted() { return muted; },
   };
 })();
@@ -396,27 +485,11 @@ function addIsland(scene, colliders, o, seed) {
   g.position.set(o.x, 0, o.z);
   const rx = o.w / 2, rz = o.d / 2, h = o.h;
 
-  const sand = new THREE.Mesh(jitterRing(new THREE.CylinderGeometry(0.99, 1.16, 1, 13, 1), 0.06, seed), MAT.sand);
-  sand.scale.set(rx, 16, rz);
-  sand.position.y = 1;
-  const rock = new THREE.Mesh(jitterRing(new THREE.CylinderGeometry(0.62, 0.98, 1, 12, 2), 0.09, seed + 2.1), MAT.rock);
-  rock.scale.set(rx, 9 + 0.62 * h, rz);
-  rock.position.y = (9 + 0.62 * h) / 2;
-  const grass = new THREE.Mesh(jitterRing(new THREE.CylinderGeometry(0.30, 0.68, 1, 12, 1), 0.08, seed + 4.4), MAT.grass);
-  grass.scale.set(rx, 0.44 * h, rz);
-  grass.position.y = 9 + 0.78 * h;
-  g.add(sand, rock, grass);
-
-  const baseY = 9 + h;
-  const hillX = o.fort ? -0.22 : 0.2;
-  const hill = new THREE.Mesh(jitterRing(new THREE.CylinderGeometry(0.10, 0.46, 1, 9, 1), 0.14, seed + 7.3), MAT.grass);
-  hill.scale.set(rx * 0.62, h * 0.42, rz * 0.62);
-  hill.position.set(rx * hillX, baseY + h * 0.21 - 3, -rz * 0.08);
-  g.add(hill);
-  colliders.push({ x: o.x + rx * hillX, z: o.z - rz * 0.08, hx: rx * 0.2, hz: rz * 0.2, top: baseY + 0.42 * h - 3 });
-
+  const land=island(THREE,MAT.land,MAT,o,seed);
+  g.add(land.mesh);
+  colliders.push({x:o.x,z:o.z,hx:rx*1.2,hz:rz*1.2,heightAt:land.at});
   if (o.lh) {
-    const lx = -rx * 0.16, lz = rz * 0.04;
+    const lx = -rx * 0.16, lz = rz * 0.04,baseY=land.at(lx,lz)+7;
     const lh = new THREE.Group();
     lh.position.set(lx, baseY - 12, lz);
     const tower = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 6.8, 58, 9), MAT.lighthouse);
@@ -432,7 +505,7 @@ function addIsland(scene, colliders, o, seed) {
     colliders.push({ x: o.x + lx, z: o.z + lz, hx: 9, hz: 9, top: baseY + 68 });
   }
   if (o.fort) {
-    const fx = rx * 0.12, fz = -rz * 0.06;
+    const fx = rx * 0.12, fz = -rz * 0.06,baseY=land.at(fx,fz);
     const keep = new THREE.Mesh(new THREE.CylinderGeometry(12, 16, 26, 10), MAT.chalk);
     keep.position.set(fx, baseY - 2, fz);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(15, 15, 3, 10), MAT.rock);
@@ -441,7 +514,7 @@ function addIsland(scene, colliders, o, seed) {
     colliders.push({ x: o.x + fx, z: o.z + fz, hx: 15, hz: 15, top: baseY + 14 });
   }
   scene.add(g);
-  colliders.push({ x: o.x, z: o.z, hx: rx * 0.44, hz: rz * 0.44, top: baseY });
+
 }
 
 function addShip(scene, ships, x, z, rot, len, kind) {
@@ -549,92 +622,12 @@ function buildWorld(scene, mapId) {
   MAT.rock.color.setHex(MAP.terrain.rock);
   MAT.grass.color.setHex(MAP.terrain.grass);
   MAT.sand.color.setHex(MAP.terrain.sand);
+  MAT.chalk.side=THREE.DoubleSide;
   MAT.chalk.color.setHex(MAP.terrain.chalk);
 
-  const sky = new THREE.Mesh(
-    new THREE.SphereGeometry(30000, 24, 16),
-    new THREE.ShaderMaterial({
-      side: THREE.BackSide,
-      depthWrite: false,
-      depthTest: false,
-      uniforms: {
-        top: { value: new THREE.Color(MAP.sky.top) },
-        horizon: { value: new THREE.Color(MAP.sky.horizon) },
-        sunDir: { value: new THREE.Vector3(...MAP.sky.sunDir).normalize() },
-        sunCol: { value: new THREE.Color(MAP.sky.sunCol) },
-      },
-      vertexShader: [
-        '#include <common>',
-        'varying vec3 vP;',
-        'void main(){',
-        '  vP = position;',
-        '  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);',
-        '}',
-      ].join('\n'),
-      fragmentShader: [
-        '#include <common>',
-        'varying vec3 vP; uniform vec3 top; uniform vec3 horizon; uniform vec3 sunDir; uniform vec3 sunCol;',
-        'void main(){',
-        '  vec3 d = normalize(vP);',
-        '  float h = clamp(d.y, 0.0, 1.0);',
-        '  vec3 col = mix(horizon, top, pow(smoothstep(0.0, 0.62, h), 0.78));',
-        '  float s = pow(max(dot(d, sunDir), 0.0), 5.0);',
-        '  col = mix(col, sunCol, s * 0.5);',
-        '  float az = max(dot(normalize(vec3(d.x, 0.0, d.z)), normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0);',
-        '  col += sunCol * pow(az, 3.0) * (1.0 - smoothstep(0.0, 0.24, h)) * 0.14;',
-        '  gl_FragColor = vec4(col, 1.0);',
-        '  #include <tonemapping_fragment>',
-        '  #include <colorspace_fragment>',
-        '}',
-      ].join('\n'),
-    }),
-  );
-  sky.renderOrder = -10;
-  sky.frustumCulled = false;
-  scene.add(sky);
-
-  // faceted open sea
-  const seaGeo = new THREE.PlaneGeometry(64000, 64000, 140, 140);
-  seaGeo.rotateX(-Math.PI / 2);
-  const sp = seaGeo.attributes.position;
-  for (let i = 0; i < sp.count; i++) {
-    const x = sp.getX(i), z = sp.getZ(i);
-    sp.setY(i,
-      Math.sin(x * 0.0011 + 1.3) * Math.cos(z * 0.0008) * 4.2 +
-      Math.sin((x + z) * 0.00052) * 2.8 +
-      Math.sin(x * 0.0023 - z * 0.0019) * 0.9);
-  }
-  const seaFlat = seaGeo.toNonIndexed();
-  const fp = seaFlat.attributes.position;
-  const cols = new Float32Array(fp.count * 3);
-  const cA = new THREE.Color(MAP.sea[0]), cB = new THREE.Color(MAP.sea[1]);
-  const cC = new THREE.Color(MAP.sea[2]), cD = new THREE.Color(MAP.sea[3]);
-  // Continuous shallow and deep bands instead of a checkerboard at altitude.
-  const tint = new THREE.Color();
-  for (let i=0; i<fp.count; i++) {
-    const x=fp.getX(i), z=fp.getZ(i);
-    const n=.5+.24*Math.sin(.0011*x+.0006*z)+.18*Math.cos(.0017*z-.0003*x);
-    tint.copy(cD).lerp(cB,n).lerp(cC,.14+.08*Math.sin(.003*x+.004*z));
-    tint.toArray(cols,i*3);
-  }
-  seaFlat.setAttribute('color', new THREE.BufferAttribute(cols, 3));
-  seaFlat.computeVertexNormals();
-  if (!MAT.sea.map) {
-    const canvas=document.createElement('canvas'); canvas.width=canvas.height=512;
-    const ctx=canvas.getContext('2d');
-    ctx.fillStyle='#ecf5ff'; ctx.fillRect(0,0,512,512);
-    for(let i=0;i<5100;i++){
-      const x=Math.random()*512, z=Math.random()*512, w=3+Math.random()*18;
-      ctx.fillStyle=i%2?'#ffffffb0':'#52778f38';
-      for(const shift of [0,-512]) ctx.fillRect(x+shift,z,w,1.25);
-    }
-    const tex=new THREE.CanvasTexture(canvas);
-    tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(96,140);
-    tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
-    MAT.sea.map=tex;
-  }
-  const sea = new THREE.Mesh(seaFlat, MAT.sea);
-  scene.add(sea);
+  const {sky,sea,clock}=environment(THREE,scene,MAP);
+  MAT.land ??= new THREE.MeshLambertMaterial({vertexColors:true});
+  groundMaterials(THREE,[MAT.land,MAT.rock,MAT.grass,MAT.chalk,MAT.sand]);
 
   // cliffs and islands are static scenery: batch every opaque part sharing a
   // material into one mesh (chalk, grass, rock, sand, lighthouse, ship, lamp)
@@ -643,13 +636,12 @@ function buildWorld(scene, mapId) {
 
   // chalk / fjord / sand cliffs along the map edge
   const CL = MAP.cliffs;
-  const cr = makeRng(CL.seed);
+  const cr = makeRng(CL.seed), ridgeRandom=makeRng(CL.seed+43);
   for (let i = 0; i < CL.count; i++) {
     const w = CL.w0 + cr() * CL.wv, h = CL.h0 + cr() * CL.hv, d = CL.d0 + cr() * CL.dv;
     const x = CL.x0 + i * CL.step + (cr() - 0.5) * 300;
     const z = CL.z + CL.dir * (cr() * 900 + (i % 2) * 350);
-    staticRoot.add(box(w, h, d, MAT.chalk, x, h / 2 - 4, z));
-    staticRoot.add(box(w * 0.97, 22, d * 0.72, MAT.grass, x, h + 4, z - CL.dir * 60));
+    staticRoot.add(ridge(THREE,MAT.chalk,x,z,w,h,d,ridgeRandom));
     colliders.push({ x, z, hx: w / 2, hz: d / 2, top: h });
   }
 
@@ -660,8 +652,7 @@ function buildWorld(scene, mapId) {
   mergeByMaterial(THREE, staticRoot);
   scene.add(staticRoot);
 
-  // low-poly cumulus banks, drawn as one instanced mesh
-  const puffGeo = new THREE.IcosahedronGeometry(1, 1);
+  // Soft cloud banks share a single instanced draw.
   const CLOUDS = MAP.clouds;
   const clr = makeRng(1944);
   const _cp = new THREE.Vector3(), _cq = new THREE.Quaternion(), _ce = new THREE.Euler(), _cs = new THREE.Vector3();
@@ -681,10 +672,7 @@ function buildWorld(scene, mapId) {
       cloudMats.push(new THREE.Matrix4().compose(_cp, _cq, _cs));
     }
   }
-  const clouds = new THREE.InstancedMesh(puffGeo, MAT.cloud, cloudMats.length);
-  for (let i = 0; i < cloudMats.length; i++) clouds.setMatrixAt(i, cloudMats[i]);
-  clouds.instanceMatrix.needsUpdate = true;
-  clouds.frustumCulled = false;
+  const clouds=cloudBanks(THREE,cloudMats);
   scene.add(clouds);
 
   // ships with wakes
@@ -713,7 +701,7 @@ function buildWorld(scene, mapId) {
   mergeByMaterial(THREE, balloonGroup, { skip: [balloon] });
   scene.add(balloonGroup);
 
-  return { sky, sea, colliders, balloonGroup, balloon, ships, clouds, staticRoot, mapId: MAPS[mapId] ? mapId : 'channel', mapName: MAP.name };
+  return { sky, sea, clock, colliders, balloonGroup, balloon, ships, clouds, staticRoot, mapId: MAPS[mapId] ? mapId : 'channel', mapName: MAP.name };
 }
 
 /* ======================================================= particle pools */

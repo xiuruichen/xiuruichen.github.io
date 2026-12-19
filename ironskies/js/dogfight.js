@@ -1,17 +1,18 @@
 /* Iron Skies | modern and classic air combat */
-import {receiver,damageMap} from './df-avionics.js?v=vector1';
+import {createJetDeck,drawVisor} from './df-deck.js?v=visor1';
+import {receiver,damageMap} from './df-avionics.js?v=visor1';
 import * as THREE from 'three';
 import {
   PLANES, PLANE_ORDER, NATIONS, NATION_ORDER, GUNS, MISSILES,
   planesOf, planesOfEra, nationHasEra, tuneFor, powerHp, jetSpeedKmh, opponentOrder,
-} from './df-data.js?v=vector1';
-import { createFlight } from './df-flight.js?v=vector1';
+} from './df-data.js?v=visor1';
+import { createFlight } from './df-flight.js?v=visor1';
 import { createModels } from './df-models.js';
-import { createJetModels } from './df-jetmodels.js?v=vector1';
-import { createWorldKit } from './df-world.js?v=vector1';
-import { createCockpit } from './df-cockpit.js?v=vector1';
+import { createJetModels } from './df-jetmodels.js?v=visor1';
+import { createWorldKit } from './df-world.js?v=visor1';
+import { createCockpit } from './df-cockpit.js?v=visor1';
 import { createAI } from './df-ai.js';
-import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=vector1';
+import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=visor1';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -139,7 +140,7 @@ function tuneResolution(rawDt, now) {
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9db4c8);
-scene.fog = new THREE.Fog(0xbac8d1, 6000, 32000);
+scene.fog = new THREE.Fog(0xbac8d1, 1800, 21800);
 
 const camera = new THREE.PerspectiveCamera(CAM.fov, innerWidth / innerHeight, CAM.nearWorld, CAM.farWorld);
 camera.position.set(24, 1408, -2978);
@@ -196,7 +197,7 @@ function mapForRoom(code) {
 function disposeWorld(w) {
   if (!w) return;
   for (const obj of [w.sky,w.sea,w.staticRoot,w.clouds,w.balloonGroup,...w.ships.map(s=>s.group)]) {
-    if (obj===w.sky) obj.material.dispose();
+    if (obj && (obj===w.sky || obj===w.sea || obj===w.clouds)) obj.material.dispose();
     if (!obj) continue;
     if (obj.parent) obj.parent.remove(obj);
     obj.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
@@ -208,6 +209,7 @@ function setWorldMap(mapId) {
   const old = world;
   world = buildWorld(scene, id);
   disposeWorld(old);
+  sun.position.copy(world.sky.material.uniforms.lightDir.value).multiplyScalar(10000);
   scene.fog.color.setHex(id === 'desert' ? 0xe9c4a0 : id === 'fjord' ? 0xb8c8d2 : 0xbac8d1);
   scene.background.setHex(id === 'desert' ? 0xe2b78e : id === 'fjord' ? 0x9db8cc : 0x9db4c8);
   worldT = 0;
@@ -532,11 +534,12 @@ function setCockpit(spec, T) {
     player.cockpit.panelTex.dispose();
     player.cockpit.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
+      if(o.material && player.cockpit.panelMesh?.material===o.material)o.material.dispose();
       if (o.material && o.material.map && o.material === player.cockpit.reticleMat) o.material.map.dispose();
     });
     player.cockpit = null;
   }
-  const cp = createCockpit(THREE, spec, T);
+  const cp = spec.jet ? createJetDeck(THREE,spec,()=>({foes:enemies,p:player})) : createCockpit(THREE,spec,T);
   cp.group.visible = false;
   scene.add(cp.group);
   player.cockpit = cp;
@@ -621,7 +624,7 @@ document.addEventListener('pointerlockerror', () => {
 });
 function pauseGame() {
   if (game.phase !== 'fly' || game.paused) return;
-  game.paused = true;
+  game.paused = true; SFX.idle();
   mouse.fire = false; mouse.zoom = false; touchFire = 0; touchBurn = false;
   for (const k in keys) keys[k] = false;
   $('paused').querySelector('.p1').textContent = game.mp ? 'MENU · ROOM STILL LIVE' : 'PAUSED';
@@ -644,6 +647,7 @@ function resumeGame() {
 }
 function toggleView() {
   if (game.phase !== 'fly') return;
+  SFX.switchSound('view');
   game.view = game.view === 'chase' ? 'cockpit' : 'chase';
   game.snapCam = true;
   document.body.classList.toggle('cockpit-view', game.view === 'cockpit');
@@ -667,6 +671,7 @@ addEventListener('keydown', (e) => {
     }
   }
 
+  if (game.paused && e.target.closest?.('#mixer') && (e.code==='Enter'||e.code==='Space')) return;
   if (e.code === 'Enter' && document.activeElement && document.activeElement.tagName === 'SELECT') return;
   if (e.code === 'KeyM' && game.phase !== 'brief') {
     SFX.ensure();
@@ -807,6 +812,15 @@ document.addEventListener('visibilitychange', () => {
 });
 
 $('resumeFlight').onclick = resumeGame;
+function mixAudio(){
+  SFX.setMix(+$('engineVolume').value/100,+$('effectVolume').value/100);
+}
+$('engineVolume').oninput=$('effectVolume').oninput=mixAudio;
+$('testAudio').onclick=()=>{
+  SFX.ensure(); SFX.setMuted(false);
+  if(+$('effectVolume').value===0)$('effectVolume').value=100;
+  mixAudio(); SFX.rwr(3);
+};
 $('hangar').onclick = enterBrief;
 $('respawnHangar').onclick = enterBrief;
 $('startbtn').addEventListener('click', () => startGame());
@@ -1283,6 +1297,7 @@ const salvoButton = $('salvo');
 function cue(msg) {game.mslEvent=msg; game.mslEventT=game.time;}
 function jam() {
   if (!player.tune.jet || player.dead || game.phase!=='fly' || game.paused || player.jamCD>0) return;
+  SFX.switchSound('jam');
   player.jamT=4;player.jamCD=21;cue('ECM ON · RADAR LIMITED');
   SFX.lock(1);
 }
@@ -1348,7 +1363,7 @@ function updatePlayerLock(dt) {
   if(m?.semi && ht && player.pos.distanceToSquared(ht.pos)>m.range*m.range) R.prog=0;
   if (m && m.mclass === 'IR') {
     if (I.mslId !== m.id) { I.mslId = m.id; I.tgt = null; I.prog = 0; }
-    const irOK = !!ht && canLockTarget(player, ht, m, keys.KeyH?1.38:m.lockCone, lockRangeFor(player, ht, m));
+    const irOK = !!ht && canLockTarget(player, ht, m, (keys.KeyH || game.view==='cockpit')?1.38:m.lockCone, lockRangeFor(player, ht, m));
     stepLockObj(I, ht, irOK, m.lockTime, dt);
   } else {
     I.mslId = '';
@@ -2078,11 +2093,11 @@ function hitPlane(target, pos, gun, src) {
 }
 
 function terrainHit(p) {
-  if (p.pos.y > 360) return false;
+  if (p.pos.y > 1050) return false;
   for (const c of world.colliders) {
     if (Math.abs(p.pos.x - c.x) < c.hx &&
         Math.abs(p.pos.z - c.z) < c.hz &&
-        p.pos.y < c.top + 3) return true;
+        p.pos.y < (c.heightAt ? c.heightAt(p.pos.x-c.x,p.pos.z-c.z) : c.top) + 3) return true;
   }
   return false;
 }
@@ -2382,6 +2397,7 @@ function setupRound() {
 }
 
 function startGame() {
+  SFX.ensure(); // Unlock on the gesture, before any asynchronous room join.
   if (game.phase === 'fly') return;
   if (mp.joined && mp.peers.size > MP_MAX_PEERS) { updMpUI(); return; }
   const code = normRoomCode(el.room.value);
@@ -2393,7 +2409,6 @@ function startGame() {
   }
   mpPendingStart = false;
   setText(el.startbtn, 'TAKE OFF');
-  SFX.ensure();
   SFX.startBed();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   $('briefing').classList.add('hidden');
@@ -2413,6 +2428,7 @@ function startGame() {
 
 function enterBrief() {
   gate.visible = false; nextSupply = nextSweep = 0;
+  SFX.idle();
   game.phase = 'brief'; game.paused = false; game.endShown = false;
   game.mp = false; mpPendingStart = false; game.mpRespawnAt = 0;
   mpRoundClear();
@@ -2976,13 +2992,33 @@ function updateFly(dt) {
   updateSparks(pools, dt);
   updateDebris(pools, dt);
   damageSmoke(dt);
-  SFX.engine(player.thr,player.speed,player.abFrac,player.tune.jet);
+  SFX.engine(player.thr,player.speed,player.abFrac,player.tune.jet,game.view==='cockpit');
+  const audio=$('audioNotice'),sound=SFX.status;
+  audio.hidden=sound==='running';
+  if(!audio.hidden)setText(audio,sound==='muted'?'SOUND OFF · M TO RESTORE':'TAP OR PRESS A KEY FOR AUDIO');
+  if(player.tune.jet){
+    const _camRight=_hRight.set(1,0,0).applyQuaternion(camera.quaternion);
+    for(const e of enemies){
+      if(!missileTargetable(e))continue;
+      const d=e.pos.distanceToSquared(player.pos);
+      if(d<420*420 && !e.passing && _tmpB.subVectors(player.vel,e.vel).lengthSq()>130**2){
+        e.passing=true;
+        SFX.flyby(_tmpB.subVectors(e.pos,player.pos).dot(_camRight)>0?.9:-.9,.82);
+      }
+      if(d>800*800)e.passing=false;
+    }
+    for(const m of activeMissiles)if(m.team!==player.team && !m.whizz && m.pos.distanceToSquared(player.pos)<340*340){
+      m.whizz=true;
+      SFX.flyby(_tmpB.subVectors(m.pos,player.pos).dot(_camRight)>0?.8:-.8,1,true);
+    }
+  }
   if (player.stalled && game.time - game.lastStall > 1.7) {
     game.lastStall = game.time;
     SFX.stall();
   }
   if (game.hitMag > 0) game.hitMag = Math.max(0, game.hitMag - dt * 2.6);
   updateCamera(dt);
+  drawVisor(THREE,player,game,camera,enemies,allies,dt);
   updateHUD();
   game.vig = Math.max(0, game.vig - dt * 1.4);
   game.shake = Math.max(0, game.shake - dt * 2.2);
@@ -3082,7 +3118,7 @@ function updateDeathCam(dt) {
   updateSparks(pools, dt);
   updateDebris(pools, dt);
   damageSmoke(dt);
-  SFX.engine(player.dead ? 0.08 : player.thr, player.speed, player.dead ? false : player.burn);
+  SFX.engine(player.dead?.08:player.thr,player.speed,player.dead?0:player.abFrac,player.tune.jet);
 
   const focusEnt = player.dead ? player : (game.focus || enemies[0] || player);
   const focus = focusEnt.pos;
@@ -3418,7 +3454,7 @@ function mpMarkerTick(e) {
   m.position.copy(e.pos);
   const unitsPerPixel = dist * 2 * Math.tan(camera.fov * Math.PI / 360) / innerHeight;
   const w = unitsPerPixel * (game.touch ? 92 : 132);
-  m.center.set(.5, -.5 - Math.max(4, e.tune.span * .36) / (w * .25));
+  m.center.set(.5, (game.view==='cockpit'?-1.2:-.5) - Math.max(4, e.tune.span * .36) / (w * .25));
   m.scale.set(w, w * 0.25, 1);
 }
 
@@ -4622,7 +4658,7 @@ $('modes').addEventListener('click', (e) => {
 let last = performance.now();
 let worldT = 0;
 function updateWorld(dt) {
-  worldT += dt; jetModels.tick(worldT);
+  worldT += dt; world.clock.value=worldT; jetModels.tick(worldT);
   for (const s of world.ships) s.group.position.y = s.baseY + Math.sin(worldT * 0.5 + s.phase) * 0.45;
 }
 
@@ -4645,7 +4681,7 @@ function switchDetail(e,pixels) {
   const far = mesh.position.distanceToSquared(camera.position)>size*size;
   if (far===farMesh.visible) return;
   farMesh.visible = far;
-  bodyMesh.visible = glassMesh.visible = !far;
+  mesh.userData.fittings.visible = bodyMesh.visible = glassMesh.visible = !far;
   for (let j=0;j<ab.children.length;j++) ab.children[j].visible = !far || j%2===1;
 }
 function renderScene() {
