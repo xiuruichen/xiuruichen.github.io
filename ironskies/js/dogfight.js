@@ -1,20 +1,20 @@
-import {weatherSystem} from './df-weather.js?v=storm2';
-import {breakup} from './df-breakup.js?v=storm2';
+import {weatherSystem} from './df-weather.js?v=seat3';
+import {breakup} from './df-breakup.js?v=seat3';
 /* Iron Skies | modern and classic air combat */
-import {createJetDeck,drawVisor} from './df-deck.js?v=storm2';
-import {receiver,damageMap} from './df-avionics.js?v=storm2';
+import {createJetDeck,drawVisor} from './df-deck.js?v=seat3';
+import {receiver,damageMap} from './df-avionics.js?v=seat3';
 import * as THREE from 'three';
 import {
   PLANES, PLANE_ORDER, NATIONS, NATION_ORDER, GUNS, MISSILES,
   planesOf, planesOfEra, nationHasEra, tuneFor, powerHp, jetSpeedKmh, opponentOrder,
-} from './df-data.js?v=storm2';
-import { createFlight } from './df-flight.js?v=storm2';
+} from './df-data.js?v=seat3';
+import { createFlight } from './df-flight.js?v=seat3';
 import { createModels } from './df-models.js';
-import { createJetModels } from './df-jetmodels.js?v=storm2';
-import { createWorldKit } from './df-world.js?v=storm2';
-import { createCockpit } from './df-cockpit.js?v=storm2';
+import { createJetModels } from './df-jetmodels.js?v=seat3';
+import { createWorldKit } from './df-world.js?v=seat3';
+import { createCockpit } from './df-cockpit.js?v=seat3';
 import { createAI } from './df-ai.js';
-import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=storm2';
+import { createNet, makeRoomCode, normRoomCode, callsignFor } from './df-mp.js?v=seat3';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -549,7 +549,7 @@ function setCockpit(spec, T) {
     player.cockpit.panelTex.dispose();
     player.cockpit.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
-      if(o.material && player.cockpit.panelMesh?.material===o.material)o.material.dispose();
+      if(o.material && (player.cockpitSpec && PLANES[player.cockpitSpec]?.jet || player.cockpit.panelMesh?.material===o.material))o.material.dispose();
       if (o.material && o.material.map && o.material === player.cockpit.reticleMat) o.material.map.dispose();
     });
     player.cockpit = null;
@@ -3174,6 +3174,7 @@ function updateDeathCam(dt) {
 
 /* ================================================================== camera */
 const camPos = new THREE.Vector3();
+const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let camFovCur = CAM.fov;
 const _camFwd = new THREE.Vector3(), _camUp = new THREE.Vector3();
 const _camUpStab = new THREE.Vector3(), _camUpSm = new THREE.Vector3(0, 1, 0);
@@ -3245,6 +3246,13 @@ function updateCamera(dt) {
     // the pointer circle instead of being pinned to the canopy centre.
     _eyeW.set(player.eye[0], player.eye[1], player.eye[2]).applyQuaternion(player.quat).add(player.pos);
     camera.position.copy(_eyeW);
+    if(player.tune.jet&&!reduceMotion){
+      const force=clamp((player.gLoad-1)*.0025,-.012,.024),ab=player.abFrac||0;
+      _tmpB.set(clamp(-player.rates.roll*.008,-.022,.022),
+        -force+.0016*Math.sin(game.time*2.7)+ab*.0009*Math.sin(game.time*78),
+        .012*ab+.003*Math.sin(game.time*2.7)).applyQuaternion(player.quat);
+      camera.position.add(_tmpB);
+    }
     _camUp.set(0, 1, 0).applyQuaternion(player.quat);
     _camUp.addScaledVector(_camFwd, -_camUp.dot(_camFwd));
     if (_camUp.lengthSq() < 1e-5) _camUp.set(0, 1, 0).addScaledVector(_camFwd, -_camFwd.y);

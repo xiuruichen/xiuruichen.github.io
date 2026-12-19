@@ -18,11 +18,12 @@ export function createJetDeck(T,spec,contacts){
     const pts=[];
     for(let i=0;i<=52;i++){
       const a=-.32+(Math.PI+.64)*i/52;
-      pts.push(new T.Vector3(1.03*Math.cos(a),-.34+1.04*Math.sin(a),z+.09*Math.sin(a)));
+      pts.push(new T.Vector3(.94*Math.cos(a),-.17+.723*Math.sin(a),z+.046*Math.sin(a)));
     }
     mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts),60,r,8,false),mat,0,0,0);
   };
-  arch(-.88,.036,dark);arch(-.85,.018,rubber);arch(-.885,.041,edge);
+  arch(-.9,.052,edge);arch(-.867,.044,dark);arch(-.838,.025,rubber);
+  arch(-.817,.009,edge);arch(.47,.078,dark);arch(.43,.048,rubber);
   box(0,-.67,-.84,1.68,.45,.2,rubber);
   box(0,-.465,-.85,1.33,.056,.24);
   box(0,-.436,-.83,1.29,.012,.16,edge);
@@ -34,7 +35,7 @@ export function createJetDeck(T,spec,contacts){
     box(s*.616,-.57,-.66,.115,.20,.056,rubber);
     for(let i=0;i<4;i++){
       const a=.17+i*.19, b=s>0?a:Math.PI-a;
-      mesh(new T.SphereGeometry(.009,7,5),silver,1.03*Math.cos(b),-.34+1.04*Math.sin(b),-.830+.09*Math.sin(b));
+      mesh(new T.SphereGeometry(.009,7,5),silver,.94*Math.cos(b),-.17+.723*Math.sin(b),-.809+.046*Math.sin(b));
     }
     for(let i=0;i<3;i++){
       box(s*.611,-.503-.038*i,-.63,.074,.028,.018,edge);
@@ -61,6 +62,75 @@ export function createJetDeck(T,spec,contacts){
   panelMesh.rotation.x=-.10;
   panelMesh.position.set(0,-.618,-.642);
   group.children.forEach(o=>{if(o.position.y<-.39)o.position.y+=.128;});
+  // A continuous tub, coaming and canopy rails run past the eye point so
+  // the pilot can turn toward a contact without looking out under the panel.
+  const yellow=new T.MeshLambertMaterial({color:0xffb225});
+  const pad=new T.MeshLambertMaterial({color:0x30383a});
+  const glass=new T.ShaderMaterial({
+    transparent:true,depthWrite:false,side:T.BackSide,
+    vertexShader:`varying vec3 ray;
+    void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+    fragmentShader:`varying vec3 ray;
+    void main(){
+      vec3 d=normalize(ray);
+      float edge=smoothstep(.42,.96,abs(d.x));
+      float glint=exp(-abs(d.y-.63+d.x*d.x*.37)*52.);
+      float band=smoothstep(.38,.75,d.y)*(.5+.5*sin(28.*d.x+4.*d.y));
+      vec3 tint=mix(vec3(.39,.68,.78),vec3(.98,.83,.56),glint);
+      gl_FragColor=vec4(tint,.025+edge*.095+glint*.16+.045*band);
+    }`
+  });
+  mesh(new T.SphereGeometry(1.6,36,20),glass,0,0,0);
+  const rod=(pts,r,m)=>mesh(new T.TubeGeometry(new T.CatmullRomCurve3(pts.map(v=>new T.Vector3(...v))),24,r,8,false),m,0,0,0);
+  box(0,-.96,-.06,1.66,.08,2,rubber);
+  box(0,-.34,.54,1.72,1.06,.19,dark);
+  box(0,-.18,.35,.61,1.13,.22,pad);
+  box(0,.12,.24,.43,.36,.12,rubber);
+  box(0,-.892,-.32,1.18,.59,.78,dark);
+  box(0,.531,-.784,.24,.056,.092,dark);
+  box(0,.505,-.732,.147,.008,.022,edge);
+  for(const s of [-1,1]){
+    box(s*.804,-.595,-.21,.29,.84,1.55,dark);
+    box(s*.693,-.471,-.121,.34,.24,1.20,rubber);
+    box(s*.691,-.35,-.11,.32,.026,1.20,edge);
+    box(s*.866,-.19,-.18,.178,.101,1.49,edge);
+    box(s*.866,-.146,-.18,.16,.04,1.50,rubber);
+    box(s*.784,-.19,-.18,.018,.092,1.47,dark);
+    box(s*.793,-.133,-.174,.01,.01,1.44,silver);
+    box(s*.74,-.30,-.75,.264,.21,.29,dark).rotation.z=-s*.27;
+    for(let i=0;i<10;i++){
+      const z=-.829+i*.139;
+      mesh(new T.CylinderGeometry(.012,.012,.011,8),silver,s*.849,-.122,z);
+      box(s*.705,-.325,z+.09,.185,.031,.096,dark);
+      for(let j=0;j<3;j++){
+        const x=s*(.648+.057*j);
+        box(x,-.30,z+.09,.033,.023,.048,rubber);
+        box(x,-.287,z+.09,.018,.004,.009,(i+j)%4?edge:green);
+      }
+    }
+    // Forward hinge blocks, sprung latch grips and striped release markings.
+    box(s*.681,-.241,-.592,.176,.094,.046,edge);
+    box(s*.681,-.241,-.565,.158,.082,.014,rubber);
+    for(let j=0;j<3;j++){
+      box(s*(.637+.044*j),-.223,-.555,.032,.01,.009,j===2?amber:green);
+      box(s*(.637+.044*j),-.257,-.55,.029,.024,.022,edge);
+    }
+    box(s*.881,-.12,-.825,.125,.19,.127,dark);
+    box(s*.881,-.12,-.754,.107,.144,.025,edge);
+    for(const y of [-.069,-.168])mesh(new T.CylinderGeometry(.018,.018,.021,8),silver,s*.881,y,-.735).rotation.x=Math.PI/2;
+    box(s*.808,-.121,-.68,.054,.062,.233,rubber);
+    for(let n=0;n<5;n++)box(s*.808,-.118,-.763+n*.041,.057,.064,.018,yellow).rotation.x=.31;
+    rod([[s*.78,-.336,-.704],[s*.724,-.236,-.741],[s*.658,-.211,-.766],[s*.595,-.307,-.819]],.016,edge);
+    rod([[s*.81,-.302,-.671],[s*.698,-.261,-.68],[s*.595,-.306,-.697]],.012,rubber);
+    rod([[s*.894,-.117,-.839],[s*.947,-.097,-.47],[s*.909,-.078,.19],[s*.875,-.088,.479]],.018,dark);
+    box(s*.383,-.10,.303,.126,.62,.177,dark);
+    box(s*.383,.136,.202,.108,.113,.037,pad);
+    for(let j=0;j<5;j++)box(s*.38,-.182-j*.049,.186,.113,.021,.043,edge);
+    // Hinged side control pods.
+    box(s*.677,-.301,-.19,.109,.252,.132,dark).rotation.x=-.27;
+    box(s*.677,-.19,-.226,.118,.082,.132,rubber);
+    box(s*.677,-.143,-.225,.037,.017,.045,amber);
+  }
   mergeByMaterial(T,group,{skip:[panelMesh]});
   group.traverse(o=>o.layers.set(1));
   let timer=0;

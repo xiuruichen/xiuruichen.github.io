@@ -13,6 +13,7 @@ const SFX = (() => {
   let engOsc = null, engGain = null, engFilter = null;
   let windSrc = null, windGain = null, windFilter = null;
   let gunT = { mg: 0, cannon: 0, heavy: 0 };
+  let blast,pressure,pressureGain;
   let botT = 0, bright, bed, compressor, turbine, turbineLevel, jetRumble, rumbleFilter;
   let engineMix,fxBus,mixAir=.63,mixEffects=1;
   let lastEngine=-1,lastLaunch=-1,lastFly=-1;
@@ -87,6 +88,13 @@ const SFX = (() => {
     rumbleFilter=ctx.createBiquadFilter();rumbleFilter.type='lowpass';rumbleFilter.frequency.value=150;
     jetRumble=ctx.createGain();jetRumble.gain.value=0;
     rumble.connect(rumbleFilter).connect(jetRumble).connect(bed);rumble.start(0,.74);
+    const roar=ctx.createBufferSource();roar.buffer=bright;roar.loop=true;
+    const throat=ctx.createBiquadFilter();throat.type='bandpass';throat.frequency.value=210;throat.Q.value=.76;
+    blast=ctx.createGain();blast.gain.value=0;
+    roar.connect(throat).connect(blast).connect(bed);roar.start(0,.25);
+    pressure=ctx.createOscillator();pressure.type='triangle';pressure.frequency.value=58;
+    pressureGain=ctx.createGain();pressureGain.gain.value=0;
+    pressure.connect(pressureGain).connect(bed);pressure.start();
   }
   function idle(){
     if(!ctx||!bed)return;
@@ -143,9 +151,13 @@ const SFX = (() => {
     if(lastEngine<0)bed.gain.setTargetAtTime(.63,t,.14);
     lastEngine=t;
     const ab = clamp(burn || 0, 0, 1);
+    const power=jet?ab*(.97+.03*Math.sin(35*t)):0;
+    blast.gain.setTargetAtTime(power*(inside?.57:.91),t,.097);
+    pressure.frequency.setTargetAtTime(49+ab*17+Math.sin(t*22)*1.8,t,.055);
+    pressureGain.gain.setTargetAtTime(power*(inside?.115:.084),t,.082);
     turbine.frequency.setTargetAtTime(480+thr*710+ab*96,t,.32);
     turbineLevel.gain.setTargetAtTime(jet?(inside?.009:.016):0,t,.16);
-    jetRumble.gain.setTargetAtTime(jet?(.145+.17*thr+.26*ab)*(inside?.73:1):0,t,.14);
+    jetRumble.gain.setTargetAtTime(jet?(.145+.17*thr+.49*ab)*(inside?.73:1):0,t,.14);
     rumbleFilter.frequency.setTargetAtTime(105+thr*100+ab*130,t,.16);
     if(jet){
       engOsc.frequency.setTargetAtTime(115+thr*138+ab*43,t,.24);
@@ -398,7 +410,9 @@ const SFX = (() => {
   function abKick() {
     if (!ctx || muted) return;
     const t = ctx.currentTime;
-    noiseHit(t, 0.42, 'lowpass', 1300, 260, 0.7, 0.34);
+    toneHit(t,'sine',113,42,.68,.33);
+    noiseHit(t,.86,'lowpass',1470,185,.88,.52);
+    noiseHit(t+.063,.67,'bandpass',320,1030,.71,.25);
     toneHit(t, 'sawtooth', 70, 150, 0.36, 0.18);
   }
 
