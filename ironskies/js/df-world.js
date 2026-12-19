@@ -298,7 +298,7 @@ const MAT = {
   stripeB: new THREE.MeshLambertMaterial({ color: 0x191b1e }),
   sea: new THREE.MeshPhongMaterial({
     color: 0xffffff, vertexColors: true, flatShading: true,
-    shininess: 60, specular: 0x7fa3bd,
+    shininess: 42, specular: 0x516f86,
   }),
   rock: new THREE.MeshLambertMaterial({ color: 0x6b6a5e, flatShading: true }),
   grass: new THREE.MeshLambertMaterial({ color: 0x56613f, flatShading: true }),
@@ -586,18 +586,30 @@ function buildWorld(scene, mapId) {
   const cols = new Float32Array(fp.count * 3);
   const cA = new THREE.Color(MAP.sea[0]), cB = new THREE.Color(MAP.sea[1]);
   const cC = new THREE.Color(MAP.sea[2]), cD = new THREE.Color(MAP.sea[3]);
-  for (let i = 0; i < fp.count; i += 3) {
-    const y = (fp.getY(i) + fp.getY(i + 1) + fp.getY(i + 2)) / 3;
-    const cx = (fp.getX(i) + fp.getX(i + 1) + fp.getX(i + 2)) / 3;
-    const cz = (fp.getZ(i) + fp.getZ(i + 1) + fp.getZ(i + 2)) / 3;
-    const n = Math.sin(cx * 0.013 + cz * 0.017) + Math.sin(cz * 0.031 - cx * 0.007) + y * 0.2;
-    const c = n > 0.85 ? cC : n > 0.15 ? cB : n > -0.7 ? cA : cD;
-    for (let k = 0; k < 3; k++) {
-      cols[(i + k) * 3] = c.r; cols[(i + k) * 3 + 1] = c.g; cols[(i + k) * 3 + 2] = c.b;
-    }
+  // Continuous shallow and deep bands instead of a checkerboard at altitude.
+  const tint = new THREE.Color();
+  for (let i=0; i<fp.count; i++) {
+    const x=fp.getX(i), z=fp.getZ(i);
+    const n=.5+.24*Math.sin(.0011*x+.0006*z)+.18*Math.cos(.0017*z-.0003*x);
+    tint.copy(cD).lerp(cB,n).lerp(cC,.14+.08*Math.sin(.003*x+.004*z));
+    tint.toArray(cols,i*3);
   }
   seaFlat.setAttribute('color', new THREE.BufferAttribute(cols, 3));
   seaFlat.computeVertexNormals();
+  if (!MAT.sea.map) {
+    const canvas=document.createElement('canvas'); canvas.width=canvas.height=512;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#ecf5ff'; ctx.fillRect(0,0,512,512);
+    for(let i=0;i<5100;i++){
+      const x=Math.random()*512, z=Math.random()*512, w=3+Math.random()*18;
+      ctx.fillStyle=i%2?'#ffffffb0':'#52778f38';
+      for(const shift of [0,-512]) ctx.fillRect(x+shift,z,w,1.25);
+    }
+    const tex=new THREE.CanvasTexture(canvas);
+    tex.wrapS=tex.wrapT=THREE.RepeatWrapping; tex.repeat.set(96,140);
+    tex.colorSpace=THREE.SRGBColorSpace; tex.anisotropy=4;
+    MAT.sea.map=tex;
+  }
   const sea = new THREE.Mesh(seaFlat, MAT.sea);
   scene.add(sea);
 

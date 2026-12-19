@@ -1,9 +1,7 @@
 /* Iron Skies - serverless peer-to-peer squadron dogfight network layer.
  *
- * Transport: Trystero 0.27 (WebRTC data channels, signalling over public
- * Nostr relays) pulled straight from the jsDelivr ESM CDN at runtime, so the
- * whole game stays static and runs unchanged on GitHub Pages. If the CDN or
- * signalling cannot be reached the game simply keeps flying single-player.
+ * Transport: static, locally bundled Trystero 0.27 (WebRTC data channels
+ * with public Nostr signalling). Solo play never needs a relay.
  *
  * Wire protocol (tiny JSON packets over four ordered data channels):
  *   st  (20 Hz)  telemetry: airframe, position, velocity, quaternion, body
@@ -29,27 +27,7 @@ export const MP_APP_ID = 'xiuruichen-ironskies-1944';
 export const MP_RTC_CONFIG = {
   iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
 };
-// Pinned builds so a future Trystero release cannot silently change the
-// protocol underneath the game. Three CDN entry points are raced in parallel
-// and the first working one wins: jsDelivr's ESM build (three chained module
-// fetches), esm.sh's single-file bundle (one 220 KB fetch, different CDN) and
-// the unversioned esm.run entry as a last resort.
-const TRYSTERO_URLS = [
-  'https://esm.run/trystero@0.27.0',
-  'https://esm.sh/trystero@0.27.0?bundle',
-  'https://esm.run/trystero',
-];
-const TRYSTERO_LOAD_TIMEOUT_MS = 13000;
 const TRYSTERO_JOIN_TIMEOUT_MS = 16000;
-// Optional override for self-hosted / offline testing (window.__DF_TRYSTERO_URL).
-const trysteroUrls = () => {
-  try {
-    const u = typeof window !== 'undefined' && window.__DF_TRYSTERO_URL;
-    if (u) return [u];
-  } catch {}
-  return TRYSTERO_URLS;
-};
-
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export function makeRoomCode(n = 4) {
   let s = '';
@@ -71,29 +49,11 @@ export function callsignFor(id) {
   return CALL_A[h % CALL_A.length] + '-' + String(10 + ((h >>> 8) % 89));
 }
 
-let trysteroLoaded = null, trysteroInflight = null;
+let loading;
 function loadTrystero() {
-  if (trysteroLoaded) return Promise.resolve(trysteroLoaded);
-  if (trysteroInflight) return trysteroInflight;
-  const attempt = (url) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timed out loading ' + url)), TRYSTERO_LOAD_TIMEOUT_MS);
-    import(/* webpackIgnore: true */ /* @vite-ignore */ url).then((mod) => {
-      clearTimeout(timer);
-      const joinRoom = mod.joinRoom || (mod.default && mod.default.joinRoom);
-      if (typeof joinRoom !== 'function') { reject(new Error('joinRoom export missing from ' + url)); return; }
-      resolve({ joinRoom, url });
-    }, (e) => { clearTimeout(timer); reject(e); });
-  });
-  const urls = trysteroUrls();
-  trysteroInflight = Promise.any(urls.map(attempt)).then((r) => {
-    trysteroLoaded = r; trysteroInflight = null;
-    return r;
-  }, (agg) => {
-    trysteroInflight = null;
-    const errs = (agg && agg.errors) || [];
-    throw errs[0] || agg || new Error('Trystero failed to load');
-  });
-  return trysteroInflight;
+  const url = window.__DF_TRYSTERO_URL || '../vendor/trystero.mjs';
+  return loading ||= import(url).then(mod => ({ joinRoom: mod.joinRoom, url,
+    relays: ['wss://relay.ditto.pub', 'wss://relay.primal.net', 'wss://relay.nostr.net', 'wss://relay.snort.social', 'wss://nostr-01.yakihonne.com'] }));
 }
 
 /* callbacks:
@@ -116,7 +76,7 @@ export function createNet(h) {
       lastStateBytes: 0, lastStateAt: 0, errors: 0, lastError: '', timerHz: 0,
     },
   };
-  let room = null, joinP = null, tickTimer = null;
+  let room = null, joinP = null, tickTimer = null, generation = 0;
   // Telemetry runs off an absolute 20 Hz schedule (nextSt). Both this timer
   // and the rAF loop call net.update(); whichever reaches the schedule first
   // sends, the other is a no-op. Using absolute targets instead of "50 ms
@@ -142,8 +102,8 @@ export function createNet(h) {
   const pendingFire = new Map();
   const STATE_HZ = 20, STATE_MS = 1000 / STATE_HZ;
 
-  // Pre-fetch the Trystero module while the pilot is still reading the
-  // briefing so the first room join does not wait on the CDN. Safe to call
+  // Prepare the local transport while the pilot is still reading the
+  // briefing. Safe to call
   // repeatedly; failures are silent and retried on the next join.
   net.warm = function warm() {
     if (net.joined || net.connecting) return;
@@ -168,7 +128,7 @@ export function createNet(h) {
   }
   function rx(kind, d, ctx) {
     const id = ctx && ctx.peerId;
-    if (!d || !id || id === net.selfId) return;
+    if (!d || typeof d !== 'object' || !id || id === net.selfId) return;
     if (!net.peers.has(id)) addPeer(id);
     if (kind === 'st') {
       net.stats.recv++;
@@ -191,27 +151,28 @@ export function createNet(h) {
     if (net.joined && net.roomId === code) return { ok: true, roomId: code };
     if (net.connecting && joinP && net.connectingCode === code) return joinP;
     if (net.joined || net.connecting) net.leave();
+    const token = ++generation;
     net.connecting = true; net.connectingCode = code; net.err = '';
     emitStatus('connecting', code);
-    joinP = (async () => {
+    const attempt = (async () => {
       let r = null;
       try {
         const t = await loadTrystero();
         net.url = t.url;
-        if (net.connectingCode !== code) return { ok: false, err: 'cancelled' };
+        if (token !== generation || net.connectingCode !== code) return { ok: false, err: 'cancelled' };
         r = t.joinRoom({
           appId: MP_APP_ID,
           rtcConfig: MP_RTC_CONFIG,
-          relayConfig: { warnOnRelayFailure: false },
+          relayConfig: { warnOnRelayFailure: false, urls: t.relays },
         }, code);
         room = r;
         // register every action and listener before any peer can connect
         actSt = r.makeAction('st'); actFr = r.makeAction('fr');
         actHi = r.makeAction('hi'); actEv = r.makeAction('ev');
-        actSt.onMessage((d, ctx) => rx('st', d, ctx));
-        actFr.onMessage((d, ctx) => rx('fr', d, ctx));
-        actHi.onMessage((d, ctx) => rx('hi', d, ctx));
-        actEv.onMessage((d, ctx) => rx('ev', d, ctx));
+        actSt.onMessage((d, ctx) => room === r && rx('st', d, ctx));
+        actFr.onMessage((d, ctx) => room === r && rx('fr', d, ctx));
+        actHi.onMessage((d, ctx) => room === r && rx('hi', d, ctx));
+        actEv.onMessage((d, ctx) => room === r && rx('ev', d, ctx));
         r.onPeerJoin((ctx) => {
           const id = ctx && ctx.peerId;
           if (room === r && id) addPeer(id);
@@ -227,7 +188,7 @@ export function createNet(h) {
         if (r.ready) await r.ready;
         let self = null;
         try { self = await r.getSelf(); } catch (e) { self = null; }
-        if (net.connectingCode !== code || room !== r) return { ok: false, err: 'cancelled' };
+        if (token !== generation || net.connectingCode !== code || room !== r) return { ok: false, err: 'cancelled' };
         net.selfId = String((self && self.peerId) || ('p' + Math.random().toString(36).slice(2, 12)));
         net.userId = String((self && self.userId) || '');
         net.label = peerLabel(net.selfId);
@@ -245,7 +206,7 @@ export function createNet(h) {
       } catch (e) {
         let msg = String((e && e.message) || e || 'network error');
         if (r && room === r) { room = null; try { await r.leave(); } catch (_) {} }
-        if (net.connectingCode === code) {
+        if (generation === token && net.connectingCode === code) {
           net.connecting = false; net.joined = false; net.err = msg;
           net.connectingCode = ''; emitStatus('error', msg);
         }
@@ -253,14 +214,14 @@ export function createNet(h) {
       }
     })();
     // A join must never hang the briefing: if the signalling relays do not
-    // answer within 15 s the attempt is cancelled and the caller can fall
-    // back to single-player.
-    return await new Promise((resolve) => {
+    // answer within 16 s the attempt is cancelled and the caller can
+    // retry in the hangar.
+    return joinP = new Promise((resolve) => {
       let done = false;
       const timer = setTimeout(() => {
         if (done) return;
         done = true;
-        if (net.connecting && net.connectingCode === code) {
+        if (generation === token && net.connecting && net.connectingCode === code) {
           const r = room; room = null; joinP = null;
           net.connecting = false; net.connectingCode = ''; net.joined = false;
           net.err = 'room connection timed out';
@@ -269,15 +230,16 @@ export function createNet(h) {
         }
         resolve({ ok: false, err: 'room connection timed out' });
       }, TRYSTERO_JOIN_TIMEOUT_MS);
-      joinP.then((res) => { if (done) return; done = true; clearTimeout(timer); resolve(res); });
+      attempt.then((res) => { if (done) return; done = true; clearTimeout(timer); resolve(res); });
     });
   };
 
   net.leave = function leave() {
+    generation++;
     const old = room; room = null;
     stopTick();
     net.joined = false; net.connecting = false; net.connectingCode = '';
-    net.roomId = ''; net.err = '';
+    net.roomId = ''; net.err = ''; net.label = ''; net.selfId = ''; net.userId = '';
     nextSt = 0; lastSt = 0; lastFr = 0;
     actSt = actFr = actHi = actEv = null;
     pendingFire.clear();

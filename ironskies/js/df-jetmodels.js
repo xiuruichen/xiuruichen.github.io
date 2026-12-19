@@ -1,220 +1,141 @@
-/* Iron Skies — baked real-aircraft jet models.
- * Each modern jet is a pre-baked, vertex-coloured single-mesh GLB (built from
- * CC0 sources; see models/jets/CREDITS.md). Geometry loads asynchronously once
- * at boot, then build(id) serves cached geometry synchronously, mirroring the
- * procedural builder's contract: nose -Z, up +Y, origin near the CG, with
- * userData.eye (cockpit), userData.ab (afterburner plumes, hidden until lit)
- * and userData.nozzles for the engine glow. */
-
+/* The two meshes in each local GLB share one transform. The glass is the
+ * original aircraft glazing, including its actual rim, never a proxy. */
 export function createJetModels(THREE, basePath = './models/jets/') {
-  const IDS = ['f22a', 'f35a', 'f35b', 'f35a_jp', 'fa18e', 'eft_de', 'eft_uk',
-    'tornado_ecr', 'su57', 'su35s', 'f15j', 'f2a', 'rafale_c', 'j20', 'gripen_e'];
-  // static per-jet facts recorded at bake time (baked-manifest.json)
-  const META = {
-    f22a:       { eye: [0, 0.62, -4.45], nozzle: [-0.78, 0.02, 9.55], n: 2, r: 0.55, rect: true, canopy: [0, 0.72, -4.45, 1.8, 0.6, 3.2], nation: 'us' },
-    f35a:       { eye: [0, 0.72, -4.05], nozzle: [0, 0.1, 7.7], n: 1, r: 0.62, canopy: [0, 0.82, -4.05, 1.6, 0.55, 2.8], nation: 'us' },
-    f35b:       { eye: [0, 0.72, -4.05], nozzle: [0, 0.1, 7.7], n: 1, r: 0.62, canopy: [0, 0.82, -4.05, 1.6, 0.55, 2.8], nation: 'uk' },
-    f35a_jp:    { eye: [0, 0.72, -4.05], nozzle: [0, 0.1, 7.7], n: 1, r: 0.62, canopy: [0, 0.82, -4.05, 1.6, 0.55, 2.8], nation: 'jp' },
-    fa18e:      { eye: [0, 0.74, -4.9], nozzle: [-0.84, 0.05, 9.2], n: 2, r: 0.5, canopy: [0, 0.85, -4.9, 1.7, 0.6, 3.0], nation: 'us' },
-    eft_de:     { eye: [0, 0.55, -4.35], nozzle: [-0.55, 0.15, 7.75], n: 2, r: 0.44, canopy: [0, 0.7, -4.35, 1.5, 0.5, 2.5], nation: 'de' },
-    eft_uk:     { eye: [0, 0.55, -4.35], nozzle: [-0.55, 0.15, 7.75], n: 2, r: 0.44, canopy: [0, 0.7, -4.35, 1.5, 0.5, 2.5], nation: 'uk' },
-    tornado_ecr:{ eye: [0, 0.62, -4.6], nozzle: [-0.62, 0.1, 8.15], n: 2, r: 0.5, canopy: [0, 0.75, -4.6, 1.4, 0.5, 2.8], nation: 'de' },
-    su57:       { eye: [0, 0.74, -6.5], nozzle: [-1.1, 0.1, 9.5], n: 2, r: 0.58, canopy: [0, 0.85, -6.5, 2.0, 0.7, 3.5], nation: 'su' },
-    su35s:      { eye: [0, 0.74, -6.15], nozzle: [-1.15, 0.05, 10.7], n: 2, r: 0.55, canopy: [0, 0.85, -6.15, 1.9, 0.65, 3.3], nation: 'su' },
-    f15j:       { eye: [0, 0.84, -4.95], nozzle: [-0.82, 0.1, 9.5], n: 2, r: 0.52, canopy: [0, 0.95, -4.95, 1.8, 0.65, 3.0], nation: 'jp' },
-    f2a:        { eye: [0, 0.75, -2.9], nozzle: [0, 0.0, 7.45], n: 1, r: 0.62, canopy: [0, 0.85, -2.9, 1.5, 0.5, 2.2], nation: 'jp' },
-    rafale_c:   { eye: [0, 0.62, -4.35], nozzle: [-0.55, 0.05, 7.3], n: 2, r: 0.45, canopy: [0, 0.75, -4.35, 1.6, 0.55, 2.6], nation: 'fr' },
-    j20:        { eye: [0, 0.9, -6.4], nozzle: [-0.85, 0.1, 9.9], n: 2, r: 0.55, canopy: [0, 1.0, -6.4, 1.9, 0.7, 3.4], nation: 'cn' },
-    gripen_e:   { eye: [0, 0.62, -3.9], nozzle: [0, 0.1, 7.35], n: 1, r: 0.55, canopy: [0, 0.75, -3.9, 1.4, 0.5, 2.3], nation: 'se' },
+  // country, exhaust centre x/y/z, exhaust radius, wing marking z (fraction of length)
+  const mounts = {
+    f22a: ['us',1.02,-1.07,9.46,.42,.115],
+    f35a: ['us',0,-.83,7.85,.55,.084],
+    f35b: ['uk',0,-.83,7.85,.55,.084],
+    f35a_jp: ['jp',0,-.83,7.85,.55,.084],
+    fa18e: ['us',.86,-1.06,9.16,.43,.095],
+    eft_de: ['de',.58,-1.63,7.98,.39,.17],
+    eft_uk: ['uk',.58,-1.63,7.98,.39,.17],
+    tornado_ecr: ['de',.59,-1.1,7.04,.48,.06],
+    su57: ['su',1.42,-.09,8.67,.47,.12],
+    su35s: ['su',1.18,-1.58,10.21,.55,.105],
+    f15j: ['jp',1.04,-1.43,9.72,.51,.115],
+    f2a: ['jp',0,-.91,7.76,.49,.11],
+    rafale_c: ['fr',.61,-1.58,7.64,.39,.17],
+    j20: ['cn',1.17,-.27,8.24,.52,.135],
+    gripen_e: ['se',0,-1.31,7.6,.45,.155],
   };
-  // nose cones for lock geometry / tracer origins are unnecessary: the mesh is
-  // the airframe. Cockpit eye points and nozzle rows come from META.
-
-  // Nation color accents for decals/trim
-  const NATION_ACCENT = {
-    us:  { primary: 0x1a3a5c, secondary: 0xc0392b, trim: 0xe8e8e8 },   // blue/red/white
-    de:  { primary: 0x0f1a0f, secondary: 0xffcc00, trim: 0x2a2a1a },   // grey/yellow
-    uk:  { primary: 0x00247d, secondary: 0xcf142b, trim: 0xffffff },   // RAF blue/red/white
-    su:  { primary: 0x0033a0, secondary: 0xda291c, trim: 0xffffff },   // VKS blue/red/white
-    jp:  { primary: 0x002d62, secondary: 0xb6002a, trim: 0xffffff },   // JASDF blue/red
-    fr:  { primary: 0x002654, secondary: 0xed2939, trim: 0xffffff },   // AdA blue/red/white
-    cn:  { primary: 0x002b5c, secondary: 0xde2910, trim: 0xffde00 },   // PLAAF blue/red/gold
-    se:  { primary: 0x00365e, secondary: 0xfecb00, trim: 0x00365e },   // Swedish AF blue/yellow
+  const IDS = Object.keys(mounts), cache = new Map();
+  const glass = new THREE.MeshPhongMaterial({
+    color:0x16334c, emissive:0x071b29, shininess:42, specular:0xd5f2ff,
+    side:THREE.DoubleSide,
+  });
+  glass.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float fresnel = pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 2.0);
+      outgoingLight += vec3(.18, .4, .59) * (fresnel + .21 * max(normal.y, 0.0));
+      #include <opaque_fragment>`);
   };
-
-  const cache = new Map();      // id -> THREE.BufferGeometry (baked)
-  const pending = new Map();    // id -> Promise
-  let started = false;
-
-  const binCache = new Map();   // id -> ArrayBuffer
-
-  /* Minimal GLB reader: handles airframe + optional canopy meshes.
-   Returns { airframe: geometry, canopy: geometry|null }. */
-  function parseGLB(buf) {
-    const dv = new DataView(buf);
-    if (dv.getUint32(0, true) !== 0x46546c67) throw new Error('not a GLB');
-    // JSON chunk
-    const jsonLen = dv.getUint32(12, true);
-    const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, jsonLen)));
-    let off = 20 + jsonLen + ((4 - (jsonLen % 4)) % 4);
-    const binLen = dv.getUint32(off, true);
-    off += 8;
-    const bin = new Uint8Array(buf, off, binLen);
-
-    const attr = (a) => {
-      const bv = json.bufferViews[a.bufferView];
-      const start = (bv.byteOffset || 0) + (a.byteOffset || 0);
-      const count = a.count, is = a.type === 'VEC3' ? 3 : 1;
-      let arr;
-      if (a.componentType === 5126) arr = new Float32Array(bin.buffer, bin.byteOffset + start, count * is);
-      else if (a.componentType === 5121) arr = new Uint8Array(bin.buffer, bin.byteOffset + start, count * is);
-      else if (a.componentType === 5120) arr = new Int8Array(bin.buffer, bin.byteOffset + start, count * is);
-      else if (a.componentType === 5123) arr = new Uint16Array(bin.buffer, bin.byteOffset + start, count * is);
-      else if (a.componentType === 5125) arr = new Uint32Array(bin.buffer, bin.byteOffset + start, count * is);
-      else throw new Error('bad componentType ' + a.componentType);
-      const out = new THREE.BufferAttribute(arr, is);
-      if (a.normalized) out.normalized = true;
-      return out;
+  // Paint directly in airframe UV space, so markings follow wing sweep,
+  // dihedral and control surfaces without floating geometry or depth fights.
+  function paint(geo, nation, markingZ) {
+    const c = document.createElement('canvas'); c.width = c.height = 1024;
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0,0,1024,1024);
+    x.translate(512,512);
+    const size = geo.boundingBox.getSize(new THREE.Vector3());
+    const uv = new Float32Array(geo.attributes.position.count*2);
+    const p = geo.attributes.position;
+    for (let i=0;i<p.count;i++) {
+      uv[i*2] = .5 + p.getX(i)/size.x; uv[i*2+1] = .5 + p.getZ(i)/size.z;
+    }
+    geo.setAttribute('uv',new THREE.BufferAttribute(uv,2));
+    const disk = (r,color) => { x.fillStyle=color; x.beginPath(); x.arc(0,0,r,0,Math.PI*2); x.fill(); };
+    const star = (r,color) => {
+      x.beginPath();
+      for(let i=0;i<10;i++) {
+        const a=i*Math.PI/5, s=r*(i % 2 ? .43 : 1);
+        x.lineTo(Math.sin(a)*s,-Math.cos(a)*s);
+      }
+      x.closePath(); x.fillStyle=color; x.fill();
     };
-
-    // parse airframe (mesh 0)
-    const prim0 = json.meshes[0].primitives[0];
-    const airframe = new THREE.BufferGeometry();
-    airframe.setAttribute('position', attr(json.accessors[prim0.attributes.POSITION]));
-    if (prim0.attributes.NORMAL !== undefined) airframe.setAttribute('normal', attr(json.accessors[prim0.attributes.NORMAL]));
-    if (prim0.attributes.COLOR_0 !== undefined) airframe.setAttribute('color', attr(json.accessors[prim0.attributes.COLOR_0]));
-    if (prim0.indices !== undefined) airframe.setIndex(attr(json.accessors[prim0.indices]));
-    if (!airframe.attributes.normal) airframe.computeVertexNormals();
-    airframe.computeBoundingBox();
-    airframe.computeBoundingSphere();
-
-    // parse canopy (mesh 1) if present
-    let canopy = null;
-    if (json.meshes.length > 1 && json.meshes[1].primitives.length > 0) {
-      const prim1 = json.meshes[1].primitives[0];
-      canopy = new THREE.BufferGeometry();
-      canopy.setAttribute('position', attr(json.accessors[prim1.attributes.POSITION]));
-      if (prim1.attributes.NORMAL !== undefined) canopy.setAttribute('normal', attr(json.accessors[prim1.attributes.NORMAL]));
-      if (prim1.attributes.COLOR_0 !== undefined) canopy.setAttribute('color', attr(json.accessors[prim1.attributes.COLOR_0]));
-      if (prim1.indices !== undefined) canopy.setIndex(attr(json.accessors[prim1.indices]));
-      if (!canopy.attributes.normal) canopy.computeVertexNormals();
-      canopy.computeBoundingBox();
-      canopy.computeBoundingSphere();
+    for(const sign of [-1,1]) {
+      x.save(); x.scale(sign,1);
+      x.strokeStyle='#a8b2be'; x.lineWidth=1.5;
+      for (const d of [-6,0,132]) {
+        x.beginPath(); x.moveTo(65,-125+d); x.lineTo(445,135+d); x.lineTo(445,270+d); x.stroke();
+      }
+      x.strokeRect(38,65,38,200); x.strokeRect(38,273,38,42);
+      x.fillStyle='#bac6ce'; x.fillRect(470,-30,8,330); x.fillRect(483,-30,4,330);
+      x.translate(302,markingZ*1024); x.scale(1,size.x/size.z);
+      if (nation==='us') {
+        x.fillStyle='#525e70'; x.fillRect(-66,-13,132,26);
+        x.fillStyle='#c9d5e2'; x.fillRect(-62,-8,124,16);
+        disk(35,'#49586a'); star(31,'white');
+      } else if(nation==='su'||nation==='cn') {
+        star(46,'#eae8ce'); star(38,'#c63a33');
+        if(nation==='cn') star(19,'#ffdd67');
+      } else if(nation==='de') {
+        for(let i=0;i<4;i++) {
+          x.rotate(Math.PI/2); x.fillStyle='#353945'; x.fillRect(-10,-35,20,36);
+        }
+      } else {
+        const colors = {uk:['#244694','white','#ef303a'],jp:['white','#ef2435','#ef2435'],
+          fr:['#d52d37','white','#093986'],se:['#ffd446','#135aa8','#ffd446']}[nation];
+        [39,30,17].forEach((r,i)=>disk(r,colors[i]));
+      }
+      x.restore();
     }
-
-    return { airframe, canopy };
+    const map = new THREE.CanvasTexture(c); map.flipY=false; map.colorSpace=THREE.SRGBColorSpace; map.anisotropy=4;
+    return new THREE.MeshPhongMaterial({map,vertexColors:true,shininess:18,specular:0x323940,side:THREE.DoubleSide});
   }
 
-  function loadOne(id) {
-    if (binCache.has(id)) return Promise.resolve();
-    const p = fetch(basePath + id + '.baked.glb')
-      .then((r) => { if (!r.ok) throw new Error(id + ' HTTP ' + r.status); return r.arrayBuffer(); })
-      .then((ab) => { binCache.set(id, ab); })
-      .catch((e) => { console.warn('[jets] no baked model for ' + id + ': ' + e.message); throw e; });
-    pending.set(id, p);
-    return p;
+  function parse(buf,id) {
+    const dv=new DataView(buf), n=dv.getUint32(12,true);
+    const data=JSON.parse(new TextDecoder().decode(new Uint8Array(buf,20,n)));
+    function geometry(name) {
+      const geo=new THREE.BufferGeometry();
+      const attrs=data.meshes.find(m=>m.name===name).primitives[0].attributes;
+      for (const [attr,index] of Object.entries(attrs)) {
+        const a=data.accessors[index], v=data.bufferViews[a.bufferView];
+        if(a.componentType!==5126||a.type!=='VEC3') throw Error('Rebuild aircraft assets');
+        geo.setAttribute(attr==='COLOR_0'?'color':attr.toLowerCase(),
+          new THREE.BufferAttribute(new Float32Array(buf,28+n+(v.byteOffset||0),a.count*3),3));
+      }
+      geo.computeBoundingBox(); geo.computeBoundingSphere();
+      return geo;
+    }
+    const body=geometry('airframe'), canopy=geometry('canopy');
+    const [nation,dx,y,z,r,mz]=mounts[id];
+    const group=new THREE.Group();
+    const airframe=new THREE.Mesh(body,paint(body,nation,mz)); airframe.name='airframe';
+    const glazing=new THREE.Mesh(canopy,glass); glazing.name='canopy';
+    group.add(airframe,glazing);
+    const plume=new THREE.Group(); plume.position.set(0,y,z); plume.name='burners'; plume.visible=false;
+    for (const cx of dx?[-dx,dx]:[0]) {
+      for(const [width,len,color,opacity] of [[1,2.4,0x426dff,.36],[.82,1.65,0xff8e37,.63],[.6,.92,0xffe3b3,.85]]) {
+        const cone=new THREE.ConeGeometry(width*r,len,20);
+        cone.rotateX(Math.PI/2); cone.translate(cx,0,len*.5-.09);
+        plume.add(new THREE.Mesh(cone,new THREE.MeshBasicMaterial({
+          color,opacity,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,
+        })));
+      }
+    }
+    group.add(plume);
+    const eye=canopy.boundingBox.getCenter(new THREE.Vector3());
+    eye.y=canopy.boundingBox.max.y-.18;
+    group.userData={baked:true,eye:eye.toArray()};
+    return group;
   }
-
-  /* Kick off background loading of every baked jet. Call once at boot. */
-  function preload(onProgress) {
-    if (started) return Promise.resolve();
-    started = true;
-    let done = 0;
-    return Promise.allSettled(IDS.map((id) =>
-      loadOne(id).then(() => { done++; if (onProgress) onProgress(done, IDS.length); })));
-  }
-
-  /* Synchronous build from cache; returns null until the GLB has arrived. */
-  function build(id) {
-    if (!binCache.has(id)) return null;
-    let parsed = cache.get(id);
-    if (!parsed) {
+  async function preload(onLoad) {
+    await Promise.allSettled(IDS.map(async id=>{
       try {
-        parsed = parseGLB(binCache.get(id));
-        cache.set(id, parsed);
-      } catch (e) { return null; }
-    }
-    const { airframe, canopy: bakedCanopy } = parsed;
-    const meta = META[id] || META.f22a;
-    const g = new THREE.Group();
-
-    const mesh = new THREE.Mesh(airframe, jetMat);
-    g.add(mesh);
-
-    // baked canopy from GLB (perfect fit) — add as child with transparency
-    if (bakedCanopy) {
-      const canopyMat = new THREE.MeshPhongMaterial({
-        color: 0x2a3a4a, transparent: true, opacity: 0.22,
-        shininess: 120, specular: 0x88aacc, side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const canopyMesh = new THREE.Mesh(bakedCanopy, canopyMat);
-      canopyMesh.name = 'canopy';
-      g.add(canopyMesh);
-    } else {
-      // compute canopy bounds from actual airframe geometry (top-front section)
-      const pos = airframe.attributes.position;
-      const bbox = new THREE.Box3().setFromBufferAttribute(pos);
-      const size = new THREE.Vector3(); bbox.getSize(size);
-      const cx = 0;
-      const cy = bbox.min.y + size.y * 0.68;
-      const cz = bbox.min.z + size.z * 0.15;
-      const cw = size.x * 0.55;
-      const ch = size.y * 0.32;
-      const cl = size.z * 0.28;
-      const canopyGeo = new THREE.BoxGeometry(cw, ch, cl);
-      canopyGeo.translate(0, 0, cl * 0.5);
-      const canopyMat = new THREE.MeshPhongMaterial({
-        color: 0x2a3a4a, transparent: true, opacity: 0.22,
-        shininess: 120, specular: 0x88aacc, side: THREE.DoubleSide,
-        depthWrite: false,
-      });
-      const canopy = new THREE.Mesh(canopyGeo, canopyMat);
-      canopy.position.set(cx, cy, cz);
-      canopy.name = 'canopy';
-      g.add(canopy);
-    }
-
-    // afterburner plumes (hidden until AB lights): attach per-nozzle cones
-    const accent = NATION_ACCENT[meta.nation] || NATION_ACCENT.us;
-    const tailGeo = new THREE.PlaneGeometry(0.6, 1.4);
-    const tailMat = new THREE.MeshBasicMaterial({
-      color: accent.secondary, transparent: true, opacity: 0.85,
-      side: THREE.DoubleSide, depthWrite: false,
-    });
-    // place on upper rear fuselage (approximate)
-    const tail = new THREE.Mesh(tailGeo, tailMat);
-    tail.position.set(0, 0.45, meta.nozzle[2] - 2.5);
-    tail.rotation.x = -0.25;
-    tail.name = 'tailDecal';
-    g.add(tail);
-
-    // small roundel on fuselage sides
-    const roundelGeo = new THREE.PlaneGeometry(1.0, 1.0);
-    const roundelMat = new THREE.MeshBasicMaterial({
-      color: accent.primary, transparent: true, opacity: 0.9,
-      side: THREE.DoubleSide, depthWrite: false,
-    });
-    for (const side of [-1, 1]) {
-      const roundel = new THREE.Mesh(roundelGeo, roundelMat);
-      roundel.position.set(side * 2.2, 0.1, -2.0);
-      roundel.name = 'roundel';
-      g.add(roundel);
-    }
-
-    g.userData.eye = (meta.eye || [0, 0.7, 0]).slice();
-    g.userData.baked = true;
+        const res=await fetch(basePath+id+'.baked.glb?v=glass2');
+        if(!res.ok) throw Error('HTTP '+res.status);
+        cache.set(id,parse(await res.arrayBuffer(),id));
+        onLoad(id);
+      } catch(err) { console.warn('[jets]',id,err); }
+    }));
+  }
+  function build(id) {
+    const g=cache.get(id)?.clone();
+    if(!g) return null;
+    g.userData.ab=g.getObjectByName('burners');
     return g;
   }
-
-  const jetMat = new THREE.MeshPhongMaterial({
-    vertexColors: true, shininess: 45, specular: 0x3a3d40, side: THREE.FrontSide,
-    flatShading: false,
-  });
-  // slightly more reflective for modern jets
-  jetMat.envMapIntensity = 0.35;
-
-  function has(id) { return binCache.has(id); }
-
-  return { preload, build, has, IDS, META };
+  return {IDS,preload,build,has:id=>cache.has(id)};
 }

@@ -1,8 +1,6 @@
 # Iron Skies — Aircraft Model Credits
 
-All 15 modern jet models are based on CC0-licensed or public domain 3D assets,
-processed and optimised for real-time browser play (single-mesh, vertex-coloured
-GLBs under ~15k triangles each).
+The 15 modern aircraft use the project's existing source models and national variants.
 
 ## zuujis CC0 Free Game Assets — Aircraft Pack
 Source: https://github.com/zuujis-cc0/free-game-assets-aircraft
@@ -29,16 +27,8 @@ Models used (3):
 - Chengdu J-20 Mighty Dragon
 - Panavia Tornado ECR
 
-## Processing Pipeline
-Each source model was loaded in an offline Three.js tool (`models/jets/convert.html`),
-scaled to real metres, stripped of landing gear / external stores / pilot figures,
-decimated to a triangle budget (12k–14k), sampled to per-vertex colours, and saved
-as a single-mesh `.baked.glb` with no external textures.
+## Processing
 
-The game loads only the 15 `.baked.glb` files at runtime. Original source files
-(`*.glb`) and the converter tool are **not** included in the deployment.
+Each airframe and its original canopy share the same rotation, scaling and translation. High-detail airframes are simplified while locking the canopy rim. Each GLB includes separate airframe and glazing meshes, linear vertex colours for the airframe and no external textures. The game adds surface markings and animated afterburners.
 
-## Attribution
-While CC0 does not require attribution, we gratefully acknowledge the artists
-and contributors who made these models freely available. If you reuse these
-baked assets, a link back to this project or the original sources is appreciated.
+The deployment includes only the game-ready aircraft. Consult the original sources for reuse terms.

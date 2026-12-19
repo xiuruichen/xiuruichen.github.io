@@ -6,7 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>Iron Skies - 1944</title>
+<title>Iron Skies | Modern Air Combat</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%231b2f4b'/%3E%3Cpath d='M16 7l2.2 6.2h6.5l-5.3 3.8 2 6.2-5.4-3.9-5.4 3.9 2-6.2-5.3-3.8h6.5z' fill='%23e9e4d3'/%3E%3C/svg%3E">
 <style>
   :root {
@@ -320,6 +320,7 @@
 
   /* FFA scoreboard (hold TAB) */
   #score {
+    z-index: 5;
     position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
     min-width: 380px; padding: 14px 18px 10px;
     background: rgba(10,12,16,0.88);
@@ -535,37 +536,6 @@
     body.touch #startbtn { min-height: 48px; margin-top: 8px; }
   }
 
-  /* landscape touch: two independent columns (floats stack left, normal flow
-     stacks right) so the briefing never needs to scroll sideways */
-  @media (orientation: landscape) {
-    body.touch .bpanel {
-      width: min(680px, 94vw);
-      padding: 14px 18px calc(14px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
-      background: rgba(11,13,17,0.93);
-    }
-    body.touch .bpanel > h1,
-    body.touch .bpanel > .lbl:has(+ #tabs),
-    body.touch .bpanel > #tabs,
-    body.touch .bpanel > #cards,
-    body.touch .bpanel > .dhead,
-    body.touch .bpanel > #d-specs,
-    body.touch .bpanel > #d-guns,
-    body.touch #briefing .bpanel > #mpbox { float: left; clear: left; width: calc(50% - 11px); margin-left: 0; }
-    body.touch .bpanel > .lbl:has(+ #modes),
-    body.touch .bpanel > #modes,
-    body.touch .bpanel > #mode-line,
-    body.touch .bpanel > .lbl:has(+ #enemy),
-    body.touch .bpanel > #enemy,
-    body.touch .bpanel > #e-line,
-    body.touch .bpanel > .lbl:has(+ .keys),
-    body.touch .bpanel > .keys,
-    body.touch .bpanel > #startbtn { width: calc(50% - 11px); margin-left: calc(50% + 11px); }
-    body.touch .bpanel > #enemy { display: block; }
-    body.touch .bpanel > .lbl:has(+ #tabs), body.touch .bpanel > .lbl:has(+ #modes) { margin-top: 0; }
-    body.touch #briefing .bpanel > #mpbox { margin-top: 6px; }
-  }
-
-  /* landscape phone: compact type so the two columns fit a 360-430px tall screen */
   @media (orientation: landscape) and (max-height: 560px) {
     body.touch .bpanel {
       padding: 8px 16px calc(8px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px));
@@ -777,6 +747,92 @@
     body:not(.touch) #mpjoin, body:not(.touch) #mpcopy, body:not(.touch) #pleave { font-size: 9.5px; padding: 3px 7px; }
     body:not(.touch) #startbtn { margin-top: 5px; padding: 2px 0; font-size: 12.5px; }
   }
+  body.in-room :is(#modes,#enemy,#e-line,.lbl:has(+ #enemy),.lbl:has(+ #modes)) {display:none!important}
+  body.in-room #mode-line {color:var(--amber-hi);margin-top:14px;font-size:12px}
+  #controls {margin:10px 0;font-size:11px;letter-spacing:.1em}
+  #controls summary {cursor:pointer;color:#d4dbe3;padding:5px 0}
+  .tips {line-height:1.5;color:#b1c9d9;letter-spacing:.02em;padding-top:5px}
+  #paused {pointer-events:auto;z-index:12;max-width:97vw;white-space:normal}
+  #paused button,#respawnHangar {cursor:pointer;color:var(--amber);border:1px solid var(--amber);background:#101820cc;padding:10px;margin:12px 3px 3px;font-weight:bold}
+  #paused button:hover,#respawnHangar:hover {background:var(--amber);color:#101820}
+  #briefing .bpanel {touch-action:pan-y;overscroll-behavior:contain;background:linear-gradient(115deg,#101821fa,#10161eee 70%,#111922cc)}
+  body:not(.touch) #briefing #startbtn,body.touch #briefing #startbtn {display:block;position:sticky;bottom:0;z-index:2;width:100%;margin:6px 0 0;min-height:40px;letter-spacing:.15em;background:var(--amber);border:none;color:#121a20;box-shadow:0 7px 0 #111922}
+  #briefing #startbtn:hover {filter:brightness(1.2)}
+  body:not(.touch) #briefing .specs {display:grid;grid-template-columns:1fr 1fr;column-gap:18px}
+  body:not(.touch) #briefing .specs .krow {font-size:10.5px}
+  body:not(.touch) #briefing .specs .krow:nth-child(2) {display:none}
+  body:not(.touch) .bpanel {padding-right:28px}
+  body:not(.touch) #briefing .tab {min-height:29px}
+  body:not(.touch) #briefing .cards {grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+  .bpanel .card {min-width:0}
+  #briefing .cmeta {letter-spacing:.02em;white-space:normal}
+  body:not(.touch) #briefing .mprow button {min-height:34px}
+  body:not(.touch) #briefing .op {color:#98bfd4}
+  #briefing .lbl,#briefing .tab:not(.on),#briefing .eline,#briefing .cmeta,#briefing .drole {color:#aab9c4}
+  #briefing .tab.on,#briefing .card.on {background:#f4b34417}
+  #briefing #mpbox {padding-top:3px}
+  #scope {position:absolute;left:20px;bottom:125px;text-align:center;color:#83fff4;font-size:10px;text-shadow:0 1px 3px #001;letter-spacing:.08em}
+  #radar {display:block;width:clamp(112px,18vh,170px);margin:auto}
+  #supply {margin-top:4px;background:#09172099;padding:3px 5px}
+  #keyhint {max-width:54vw;text-align:center;white-space:normal}
+  @media (max-width:900px) {
+    body:not(.touch) #briefing .bpanel {width:min(500px,100%);padding:12px}
+    body:not(.touch) #briefing .specs {display:block}
+  }
+  body.touch #briefing .bpanel {display:block;width:min(455px,100%);height:100%;padding:12px 16px 14px max(16px,env(safe-area-inset-left));overflow-y:auto}
+  body.touch #briefing .bpanel > * {width:100%;margin-left:0;position:static;float:none;clear:both}
+  body.touch #briefing .bpanel > #mpbox .mp-status {display:block}
+  body.touch #briefing #room-code {font-size:16px}
+  body.touch #briefing .tab {padding:5px 0}
+  body.touch #scope {left:6px;top:62px;bottom:auto;font-size:8px}
+  body.touch #radar {width:78px}
+  body.touch #tbtns {max-width:96vw;gap:3px}
+  body.touch #tbtns button {padding:0 7px;font-size:10px;min-height:38px}
+  body.touch #dmg {display:none}
+  body:not(.jet) :is(#tb-msl,#tb-ab,#tb-flr,#tb-tgt) {display:none}
+  #roster:not(:empty) {border-block:1px solid #ffffff25;margin:14px 0;padding:6px 0}
+  #roster > div {display:grid;grid-template-columns:1.5fr 1fr auto;font-size:11px;letter-spacing:.07em;padding:6px 0;color:#bed4eb}
+  #roster > div:first-child {color:#f7c26e}
+  .in-room #mpjoin {display:none}
+  body.in-room:not(.touch) #controls {margin-top:20px}
+  #briefing .tab.off {opacity:.45}
+  #briefing #startbtn {cursor:pointer}
+  @media (min-width:980px) and (min-height:780px) {
+    body:not(.touch) #briefing .bpanel {padding-top:26px}
+    body:not(.touch) #briefing .lbl {margin-top:16px}
+  }
+  #keyhint {font-size:10px;letter-spacing:.07em}
+  .jet.cockpit-view #keyhint {display:none}
+  .jet.cockpit-view:not(.touch) #stack-r,.jet.cockpit-view:not(.touch) #stack-l {font-size:10px}
+  body.touch #briefing .bpanel {scroll-padding:10px 0 60px}
+  body.touch #briefing .bpanel > #mpbox {float:none;width:100%;margin:0}
+  body.touch #briefing .bpanel > #startbtn {position:sticky}
+  body.touch #briefing .bpanel > #d-specs {display:none}
+  body.touch #briefing #tabs {display:flex}
+  body.touch #briefing #tabs button {flex:1}
+  body.touch #scope {top:116px;left:calc(8px + env(safe-area-inset-left,0px))}
+  body.touch #scope #radar {width:68px}
+  body.touch #band {top:6px;max-width:49vw}
+  body.touch #bandtac {white-space:normal}
+  body.touch #killfeed {max-width:24vw;top:6px}
+  body.touch #stack-r {top:62px}
+  @media (orientation:landscape) and (max-height:460px) {
+    body.touch #briefing .cards {grid-template-columns:repeat(auto-fit,minmax(115px,1fr))}
+    body.touch #briefing #d-guns,body.touch #briefing #e-line {display:none}
+    body.touch #briefing .bpanel > .dhead {display:none}
+    body.touch #briefing .bpanel #room-code {min-height:34px;padding:2px 4px}
+    body.touch #briefing .bpanel > #mpbox button {min-height:34px}
+    body.touch #controls {margin:3px 0}
+    body.touch #teams {max-width:25vw;white-space:normal;line-height:14px;top:4px}
+    body.touch #stack-l {top:46px}
+    body.touch #t-hint {top:63px}
+  }
+  @media (orientation:portrait) {
+    body.touch #scope {top:210px}
+    body.touch #band {top:53px;max-width:94vw}
+    body.touch #killfeed {max-width:92vw;top:28px}
+    body.touch #stack-r {top:144px}
+  }
 </style>
 </head>
 <body>
@@ -803,9 +859,9 @@
     <select id="enemy" aria-label="Opposing aircraft"></select>
     <div id="e-line" class="eline"></div>
     <div id="mpbox">
-      <div class="lbl">SQUADRON / ROOM CODE</div>
+      <div class="lbl">MULTIPLAYER &nbsp; / &nbsp; FREE FOR ALL</div>
       <div class="mprow">
-        <input id="room-code" type="text" maxlength="12" placeholder="ROOM CODE &mdash; BLANK = SOLO" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Squadron room code">
+        <input id="room-code" type="text" maxlength="12" placeholder="ENTER ROOM CODE" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" aria-label="Squadron room code">
         <button id="mpjoin" type="button">JOIN</button>
         <button id="mpcopy" type="button">COPY INVITE LINK</button>
       </div>
@@ -814,26 +870,30 @@
         <button id="pleave" type="button" class="hidden">LEAVE ROOM</button>
       </div>
     </div>
-    <div class="lbl">CONTROLS</div>
+    <div id="roster"></div>
+    <details id="controls"><summary>FLIGHT CONTROLS</summary>
     <div class="keys">
-      <div class="krow desk-only"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; SIGHT CONVERGES ON THE CIRCLE</span></div>
+      <div class="krow desk-only"><span class="k">STEER</span><span class="dots"></span><span class="v">POINTER &middot; R CENTRES AIM</span></div>
       <div class="krow desk-only"><span class="k">KEYS</span><span class="dots"></span><span class="v">W S PITCH &middot; A D ROLL OVER</span></div>
       <div class="krow desk-only"><span class="k">ZOOM</span><span class="dots"></span><span class="v">HOLD RIGHT MOUSE</span></div>
-      <div class="krow desk-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL</span></div>
+      <div class="krow desk-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">SHIFT / CTRL &middot; HOLD B FOR AFTERBURNER</span></div>
       <div class="krow desk-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">SPACE / LEFT MOUSE</span></div>
-      <div class="krow desk-only jet-only"><span class="k">MISSILE &middot; TARGET &middot; FLARE &middot; AB</span><span class="dots"></span><span class="v">F &middot; X &middot; Q CYCLE &middot; V &middot; HOLD B</span></div>
-      <div class="krow desk-only"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M</span></div>
+      <div class="krow desk-only jet-only"><span class="k">WEAPONS</span><span class="dots"></span><span class="v">F LAUNCH &middot; X TARGET &middot; Q CYCLE &middot; V DECOYS</span></div>
+      <div class="krow desk-only"><span class="k">VIEW &middot; PAUSE &middot; SOUND</span><span class="dots"></span><span class="v">C &middot; P &middot; M &middot; TAB SCORES</span></div>
       <div class="krow touch-only"><span class="k">STEER</span><span class="dots"></span><span class="v">TILT YOUR PHONE LIKE A YOKE (GYRO) &middot; DRAG IF NO GYRO</span></div>
       <div class="krow touch-only"><span class="k">GUNS</span><span class="dots"></span><span class="v">HOLD YOUR FINGER ON THE SCREEN</span></div>
       <div class="krow touch-only"><span class="k">THROTTLE</span><span class="dots"></span><span class="v">THR &minus; / THR + BUTTONS</span></div>
       <div class="krow touch-only jet-only"><span class="k">MISSILE &middot; FLARE &middot; AB</span><span class="dots"></span><span class="v">MSL TAP LAUNCH / HOLD CYCLE &middot; FLR &middot; HOLD AB &middot; TGT CYCLES TARGET</span></div>
       <div class="krow touch-only"><span class="k">VIEW &middot; ZOOM &middot; PAUSE</span><span class="dots"></span><span class="v">BUTTONS BELOW &middot; GYRO RE-CENTRES</span></div>
     </div>
+      <p class="tips jet-only">Keep a target near the sight to lock. Use flares against heat seekers and chaff against radar with the same button. Fly through the cyan gate at 1,200 m to rearm.</p>
+    </details>
     <button id="startbtn" type="button">[ ENTER ]&nbsp; TAKE OFF</button>
   </div>
 </div>
 
 <div id="hud" class="hidden">
+  <div id="scope" class="jet-only"><canvas id="radar" width="300" height="300"></canvas><div id="supply"></div></div>
   <svg id="reticle" width="76" height="76" viewBox="-38 -38 76 76">
     <line class="pip" x1="0" y1="-18" x2="0" y2="-7" stroke-width="1.8"></line>
     <line class="pip" x1="-18" y1="0" x2="-7" y2="0" stroke-width="1.8"></line>
@@ -910,16 +970,17 @@
       <span class="sc-rank">#</span><span class="sc-pilot">PILOT</span><span class="sc-jet">JET</span><span class="sc-kills">KILLS</span><span class="sc-streak">STREAK</span><span class="sc-state">STATE</span>
     </div>
     <div id="sc-rows"></div>
-    <div class="sc-foot">HOLD TAB &mdash; SCOREBOARD</div>
+    <div class="sc-foot"><span class="desk-only">HOLD TAB &mdash; SCOREBOARD</span><span class="touch-only">TAP RANK TO CLOSE</span></div>
   </div>
 
   <div id="warn"></div>
   <div id="arrow"></div>
   <div id="vig"></div>
-  <div id="keyhint">HOLD RIGHT MOUSE &mdash; ZOOM &middot; C &mdash; COCKPIT &middot; P &mdash; PAUSE &middot; F &mdash; MISSILE &middot; V &mdash; FLARE &middot; B &mdash; AFTERBURNER</div>
+  <div id="keyhint">RMB ZOOM &middot; C VIEW &middot; P MENU &middot; TAB SCORES <span class="jet-only">&middot; F MISSILE &middot; Q CYCLE &middot; X TARGET &middot; V DECOYS &middot; B BOOST</span></div>
   <div id="hint" class="hidden">CLICK TO CAPTURE MOUSE</div>
   <div id="paused" class="hidden">
     <div class="p1">PAUSED</div>
+    <button id="resumeFlight">RESUME</button> <button id="hangar">RETURN TO HANGAR</button>
     <div class="p2"><b>CLICK</b> OR <b>P</b> TO RESUME &middot; <b>RIGHT MOUSE</b> ZOOMS</div>
   </div>
   <div id="touch">
@@ -948,7 +1009,7 @@
     <div id="matchup"></div>
     <div class="stat"><span>SORTIE TIME</span><span class="dots"></span><span class="n" id="st-time">0:00</span></div>
     <div class="stat"><span>KILLS</span><span class="dots"></span><span class="n" id="st-kills">0</span></div>
-    <div class="stat"><span>ROUNDS FIRED</span><span class="dots"></span><span class="n" id="st-rounds">0</span></div>
+    <div class="stat"><span>SHOTS FIRED</span><span class="dots"></span><span class="n" id="st-rounds">0</span></div>
     <div class="stat"><span>HITS</span><span class="dots"></span><span class="n" id="st-hits">0</span></div>
     <div class="stat"><span>ACCURACY</span><span class="dots"></span><span class="n" id="st-acc">0%</span></div>
     <div class="stat"><span>HITS TAKEN</span><span class="dots"></span><span class="n" id="st-taken">0</span></div>
@@ -963,7 +1024,7 @@
   <div class="p1">SHOT DOWN</div>
   <div class="p2" id="respawn-why"></div>
   <div class="p2" id="respawn-in"></div>
-  <button id="respawn-btn" type="button">[ ENTER ]&nbsp; RESPAWN NOW</button>
+  <button id="respawn-btn" type="button">[ ENTER ]&nbsp; RESPAWN NOW</button><button id="respawnHangar">HANGAR</button>
 </div>
 
 <div id="fatal">WebGL is unavailable on this device.<br>Try updating your browser or enabling hardware acceleration.</div>
@@ -971,6 +1032,6 @@
 <script type="importmap">
 { "imports": { "three": "./vendor/three/three.module.js" } }
 </script>
-<script type="module" src="./js/dogfight.js"></script>
+<script type="module" src="./js/dogfight.js?v=flight3"></script>
 </body>
 </html>

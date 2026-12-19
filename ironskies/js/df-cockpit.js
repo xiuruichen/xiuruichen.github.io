@@ -911,9 +911,58 @@ export function createCockpit(THREE, spec, T) {
       sWeapons(); sPlate(); sSwitches(); sO2();
     });
   }
-  paintPanelStatic();
+  if (!spec.jet) paintPanelStatic();
+
+  function jetPanel(st) {
+    const cyan='#7adce9', green='#8effb2', amber='#ffc25c', white='#deefff';
+    const text=(v,x,y,size=15,color=white)=>{
+      ctx.fillStyle=color; ctx.font='bold '+size+'px monospace'; ctx.fillText(v,x,y);
+    };
+    const line=(x,y,w,h,color)=>{
+      ctx.fillStyle=color; ctx.fillRect(x,y,w,h);
+    };
+    ctx.save();
+    ctx.drawImage(panelBg,0,0);
+    for(const [x,w] of [[30,272],[322,380],[722,272]]) {
+      line(x,17,w,286,'#080b0e'); line(x+6,23,w-12,274,'#0a1d24');
+      ctx.strokeStyle='#425462'; ctx.strokeRect(x,17,w,286);
+    }
+    text('FLIGHT',50,49,15,cyan); text(spec.name,169,49,16);
+    const rows=[['SPD',Math.round(st.kmh)+' KM/H'],['ALT',Math.round(st.altM)+' M'],
+      ['G',st.gLoad.toFixed(1)],['V/S',Math.round(st.vy)+' M/S'],
+      ['PWR',st.burn?'AB':Math.round(st.thr*100)+'%'],['HULL',Math.round(st.hullFrac*100)+'%']];
+    rows.forEach(([key,value],i)=>{
+      text(key,50,82+34*i,16,cyan); text(value,124,82+34*i,21,key==='HULL'&&st.hullFrac<.35?amber:green);
+    });
+    ctx.save(); ctx.beginPath(); ctx.rect(328,23,368,274); ctx.clip();
+    ctx.translate(512,151); ctx.rotate(-st.bank);
+    const horizon=st.pitch*175;
+    line(-380,-600,760,600+horizon,'#20567a');
+    line(-380,horizon,760,600,'#694a2f');
+    line(-380,horizon,760,2,white);
+    for(let i=-8;i<=8;i++) if(i){
+      const y=horizon-i*31;
+      line(-40,y,80,1,white); text(i*10,49,y+5,13);
+    }
+    ctx.restore();
+    line(452,151,46,4,amber); line(526,151,46,4,amber);line(510,149,5,6,amber);
+    line(450,25,124,32,'#061621'); text('HDG '+String(Math.round(st.hdg*180/Math.PI+360)%360).padStart(3,'0'),470,48,19,green);
+    text('STORES',744,49,15,cyan); text('Q / F',900,49,15,cyan);
+    st.missiles.forEach((m,i)=>{
+      const y=81+26*i, col=m.sel?amber:green;
+      text((m.sel?'> ':'  ')+m.short.toUpperCase(),742,y,17,col); text(m.ammo,949,y,17,col);
+    });
+    text('GUN  '+st.guns.reduce((n,g)=>n+g.ammo,0),746,184,16);
+    text('CM  '+st.flares,875,184,16);
+    line(746,199,220,5,'#344853'); line(746,199,220*st.heat,5,amber);
+    text(st.threat?'MISSILE ALERT':st.lock.locked?'LOCK  '+st.lock.tgt:'SCAN',746,242,19,st.threat?amber:green);
+    text(st.stalled?'STALL':st.overheated?'GUNS HOT':'SYS   ONLINE',746,271,15,cyan);
+    ctx.restore();
+    panelTex.needsUpdate=true;
+  }
 
   function drawPanel(st) {
+    if (spec.jet) return jetPanel(st);
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1; ctx.shadowBlur = 0; ctx.shadowColor = 'transparent';
     ctx.drawImage(panelBg, 0, 0);
@@ -1120,11 +1169,15 @@ export function createCockpit(THREE, spec, T) {
   // --- reflector gunsight: compact head over the panel centre gap, glass frame
   // and reticle in front of clear sky
   const sightY = 0;
+  if (spec.jet) {
+    addBox(.085,.02,.07,matBlack,0,-.067,-.35);
+  } else {
   addBox(0.028, 0.096, 0.100, matBlack, 0, -0.112, -0.335);
   addBox(0.052, 0.012, 0.072, matMetalD, 0, -0.152, -0.345);
   for (const s of [1, -1]) {
     const dial = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.009, 0.014, 10), matMetal);
     dial.rotation.z = Math.PI / 2; dial.position.set(s * 0.017, -0.105, -0.338); group.add(dial);
+  }
   }
   const glassGrp = new THREE.Group();
   glassGrp.position.set(0, 0.012, -0.375);
