@@ -151,14 +151,22 @@ export function createJetModels(THREE, basePath = './models/jets/') {
       const canopyMesh = new THREE.Mesh(bakedCanopy, canopyMat);
       canopyMesh.name = 'canopy';
       g.add(canopyMesh);
-    } else if (meta.canopy) {
-      // fallback: synthetic box canopy (for jets without baked canopy)
-      const [cx, cy, cz, cw, ch, cl] = meta.canopy;
+    } else {
+      // compute canopy bounds from actual airframe geometry (top-front section)
+      const pos = airframe.attributes.position;
+      const bbox = new THREE.Box3().setFromBufferAttribute(pos);
+      const size = new THREE.Vector3(); bbox.getSize(size);
+      const cx = 0;
+      const cy = bbox.min.y + size.y * 0.68;
+      const cz = bbox.min.z + size.z * 0.15;
+      const cw = size.x * 0.55;
+      const ch = size.y * 0.32;
+      const cl = size.z * 0.28;
       const canopyGeo = new THREE.BoxGeometry(cw, ch, cl);
       canopyGeo.translate(0, 0, cl * 0.5);
       const canopyMat = new THREE.MeshPhongMaterial({
-        color: 0x2a3a4a, transparent: true, opacity: 0.28,
-        shininess: 90, specular: 0x88aacc, side: THREE.DoubleSide,
+        color: 0x2a3a4a, transparent: true, opacity: 0.22,
+        shininess: 120, specular: 0x88aacc, side: THREE.DoubleSide,
         depthWrite: false,
       });
       const canopy = new THREE.Mesh(canopyGeo, canopyMat);
